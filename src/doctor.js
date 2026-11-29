@@ -90,6 +90,10 @@ export function formatDoctor(result, { color = process.stdout.isTTY && !('NO_COL
     row(name, configured ? 'Hooks configured; activation unverified' : hook.error || (hook.enabled === false ? 'Hooks disabled' : 'Hooks need repair'), configured ? 'ok' : 'error');
   }
   if (result.hooks.some(h => h.agent === 'claude')) row('Claude review', result.claudeReviewPermission || 'unverified', result.claudeReviewPermission === 'allow' ? 'ok' : 'warning');
+  if (result.hooks.some(h => h.agent === 'antigravity')) {
+    const approved = result.antigravityReviewPermission === 'allow';
+    row('Antigravity review', approved ? 'Scoped review commands approved; native rules still apply' : 'Uses Antigravity’s normal command prompts', approved ? 'ok' : 'warning');
+  }
   if (result.hooks.some(h => h.agent === 'copilot')) row('Copilot review', 'Copilot may ask for shell command or path access approval.', 'warning');
   if (result.automaticReviews === false) row('Watch', 'Current watch command unavailable', 'error');
   if (result.reviewerAuthorization) {
@@ -137,6 +141,7 @@ export function formatSetup(result) {
     lines.push(`  1. Open the repository you want reviewed in ${labels.join(' or ')}.`);
     if (result.agents.includes('claude')) lines.push('     Claude Code: start a fresh session to load the hooks.');
     if (result.codexReload?.restartRequired) lines.push('     Codex: start a new session to load the hooks.');
+    if (result.agents.includes('antigravity')) lines.push('     Antigravity CLI: start a fresh agy session, then verify the Doomer entries in /hooks.');
     if (result.agents.includes('copilot')) lines.push('     GitHub Copilot CLI: start a fresh session to load the hooks.');
     lines.push(hookAgents ? `  2. In that session, open /hooks in ${hookAgents}, find Doomer, and trust its hooks.` :
       '  2. Follow Copilot’s trust prompts for the checkout.');

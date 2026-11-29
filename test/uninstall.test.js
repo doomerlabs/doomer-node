@@ -6,12 +6,12 @@ import {tmpdir} from 'node:os';
 import {entry,hash} from '../src/system.js';
 import {exec} from './helpers.js';
 
-async function fixture(t) {
+async function fixture(t, codexDirectory = 'custom-codex') {
   const home=await mkdtemp(join(tmpdir(),'doomer-uninstall-'));
   t.after(()=>rm(home,{recursive:true,force:true}));
   const managed=join(home,'managed');
   const bin=join(home,'.local','bin');
-  const codex=join(home,'custom-codex');
+  const codex=join(home,codexDirectory);
   const claude=join(home,'.claude');
   for(const dir of [managed,bin,codex,claude,join(managed,'bin')])await mkdir(dir,{recursive:true});
   const runtime=join(managed,'runtime','bin','doomer.js');
@@ -29,7 +29,11 @@ async function fixture(t) {
   await writeFile(hook,JSON.stringify({permissions:{deny:['keep']},hooks:{Stop:[{hooks:[{command:'echo unrelated'},{command:'node hook --owner=doomer-node'}]}],PreToolUse:[{hooks:[{command:'node hook --owner=doomer-node'}]}]}}));
   const skill=join(home,'.agents','skills','doomer');await mkdir(skill,{recursive:true});
   await writeFile(join(skill,'SKILL.md'),'---\nname: doomer\n---\n');
-  await mkdir(join(codex,'skills'),{recursive:true});await symlink(skill,join(codex,'skills','doomer'));
+  const codexSkill = join(codex, 'skills', 'doomer');
+  if (codexSkill !== skill) {
+    await mkdir(join(codex, 'skills'), { recursive: true });
+    await symlink(skill, codexSkill);
+  }
   const old=join(home,'.agents','skills','doomer-review');await mkdir(old);await writeFile(join(old,'SKILL.md'),'old skill');
   await writeFile(join(managed,'state.json'),JSON.stringify({version:1,runtime,native:{path:native,sha256:hash(await readFile(native))},executable:global,binaries:{[native]:hash(await readFile(native))},agents:['codex'],grants:[{scope:'global',api}],hookFiles:[hook]}));
   const env={...process.env,HOME:home,DOOMER_HOME:managed,CODEX_HOME:codex,CLAUDE_CONFIG_DIR:claude,UNINSTALL_AUDIT:audit};
@@ -48,6 +52,14 @@ test('uninstall stops watchers and removes only owned hooks, new skill, command 
   assert.equal(settings.hooks.PreToolUse,undefined);
   assert.equal(await readFile(join(f.old,'SKILL.md'),'utf8'),'old skill');
   assert.equal(JSON.parse((await f.run()).stdout).removedData,false,'repeat uninstall is safe');
+});
+
+test('uninstall reloads Codex with a custom profile named .agents', async t => {
+  const f = await fixture(t, '.agents');
+  const result = JSON.parse((await f.run()).stdout);
+  assert.ok(result.removedHooks.includes(f.hook));
+  assert.ok(result.codexReload);
+  assert.deepEqual(JSON.parse(await readFile(f.hook)).hooks.Stop, [{ hooks: [{ command: 'echo unrelated' }] }]);
 });
 
 test('uninstall preserves a global command replaced by the user',async t=>{

@@ -3,7 +3,8 @@ import assert from 'node:assert/strict';
 import { mkdtemp, mkdir, writeFile, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { mergeHooks, hookCommand, installHooks, checkHooks, withoutOwnedHooks } from '../src/hooks.js';
+import { mergeHooks, hookCommand, installHooks, checkHooks, removeHooks, withoutOwnedHooks } from '../src/hooks.js';
+import { exec } from './helpers.js';
 
 test('hook repair is idempotent and preserves old Doomer, unrelated hooks, permissions and trust', () => {
   const original = { permissions: { deny: ['Bash(curl *)'] }, disableAllHooks: true, hooks: {
@@ -54,6 +55,70 @@ test('Copilot hook replacement and removal preserve unrelated flat handlers', ()
   assert.deepEqual(mergeHooks(updated, 'copilot', '/next/doomer'), updated);
   assert.deepEqual(withoutOwnedHooks(updated, true), { version: 1, hooks: { agentStop: [otherHook, otherHook] } });
   assert.throws(() => mergeHooks({ version: 2 }, 'copilot'), /configuration version/);
+});
+
+test('Antigravity repair uses native flat and grouped events and preserves other settings', () => {
+  const original = { custom: { Stop: [{ command: 'other' }] } };
+  const executable = '/dev/doomer';
+  const installed = mergeHooks(original, 'antigravity', executable);
+  assert.deepEqual(installed.custom, original.custom);
+  const group = Object.values(installed).find(value => value.PreInvocation);
+  const handler = (event, timeout) => ({
+    type: 'command', command: `${hookCommand('antigravity', executable)} --event=${event}`, timeout,
+  });
+  assert.deepEqual(group.PreInvocation, [handler('PreInvocation', 45)]);
+  assert.deepEqual(group.PreToolUse, [{ matcher: '.*', hooks: [handler('PreToolUse', 25)] }]);
+  assert.deepEqual(group.Stop, [handler('Stop', 60)]);
+  group.enabled = false;
+  assert.deepEqual(mergeHooks(installed, 'antigravity', executable), installed);
+  group.Stop[0].command = 'unrelated';
+  assert.throws(() => mergeHooks(installed, 'antigravity', executable), /another installer/);
+});
+
+test('Antigravity removal requires a checkout root and preserves other hook groups', async t => {
+  const repo = await mkdtemp(join(tmpdir(), 'doomer-agy-hook-removal-'));
+  t.after(() => rm(repo, { recursive: true, force: true }));
+  await exec('git', ['init', '--quiet', repo]);
+  await writeFile(join(repo, '.git', 'info', 'exclude'), '.agents/hooks.json\n.agents/hooks.json.*\n');
+  const foreign = { custom: { Stop: [{ command: 'other' }] } };
+  const config = JSON.stringify(mergeHooks(foreign, 'antigravity', '/bin/doomer'));
+  const nested = join(repo, 'vendor', '.agents');
+  await mkdir(nested, { recursive: true });
+  const nestedHook = join(nested, 'hooks.json');
+  await writeFile(nestedHook, config);
+  await assert.rejects(removeHooks(nestedHook), /require a Git checkout root/);
+  assert.equal(await readFile(nestedHook, 'utf8'), config);
+  const project = join(repo, '.agents');
+  await mkdir(project);
+  const projectHook = join(project, 'hooks.json');
+  await writeFile(projectHook, config);
+  assert.deepEqual(await removeHooks(projectHook), { removed: true, codex: false });
+  assert.deepEqual(JSON.parse(await readFile(projectHook)), foreign);
+});
+
+test('Antigravity diagnostics report a deleted recorded checkout without changing hook scope', async t => {
+  const fixture = await mkdtemp(join(tmpdir(), 'doomer-agy-missing-checkout-'));
+  t.after(() => rm(fixture, { recursive: true, force: true }));
+  const names = ['DOOMER_HOME', 'DOOMER_DEV_INSTALL', 'DOOMER_HOOK_ROOT'];
+  const previous = Object.fromEntries(names.map(name => [name, process.env[name]]));
+  t.after(() => {
+    for (const name of names) {
+      if (previous[name] === undefined) delete process.env[name];
+      else process.env[name] = previous[name];
+    }
+  });
+  Object.assign(process.env, { DOOMER_HOME: fixture, DOOMER_DEV_INSTALL: '0' });
+  delete process.env.DOOMER_HOOK_ROOT;
+  const file = join(fixture, 'deleted-repo', '.agents', 'hooks.json');
+  await writeFile(join(fixture, 'state.json'), JSON.stringify({ hookFiles: [file] }));
+  const executable = join(fixture, 'fake-doomer');
+  await writeFile(executable, `#!${process.execPath}\nconsole.log('{"capabilities":{"watchAntigravityHooks":true}}');\n`, { mode: 0o755 });
+  const diagnosis = await checkHooks('antigravity', executable);
+  assert.equal(diagnosis.configured, false);
+  const profile = diagnosis.profiles.find(profile => profile.file === file);
+  assert.ok(profile);
+  assert.match(profile.error, /Git checkout root/);
+  await assert.rejects(installHooks('antigravity', executable), /Git checkout root/);
 });
 
 test('production and development hook slots stay stable across reinstalls', t => {

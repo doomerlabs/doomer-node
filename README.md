@@ -6,6 +6,24 @@ as `npx @doomerlabs/doomer` to manage it. The Go CLI handles filesystem watching
 capture, uploads, and Quick reviews. The site, old installer, and `doomer-review`
 skill remain separate.
 
+## Antigravity CLI
+
+Run `npx @doomerlabs/doomer@beta onboard --agent antigravity`, then open a
+fresh `agy` session and check `/hooks`. For one Git checkout, add
+`--antigravity-project-hooks` when onboarding from that checkout.
+
+During onboarding you can approve Doomer's result, assessment, and finding
+commands for the active review. In noninteractive setup use
+`--antigravity-review-permission allow` to make that choice explicitly.
+Antigravity can still ask before a review command connects to the watcher
+outside its terminal sandbox. Doomer's upload approval and Antigravity's
+workspace trust are separate.
+
+Run `npx @doomerlabs/doomer@beta doctor --repo /path/to/checkout` to check the
+installation. Use `doctor --test-session` for a live hook and watcher test
+that sends no source.
+
+
 ## Install
 
 Requires Node.js 22+, npm, and Git. Initial supported hosts: macOS and Linux.
