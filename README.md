@@ -15,8 +15,9 @@ fresh `agy` session and check `/hooks`. For one Git checkout, add
 During onboarding you can approve Doomer's result, assessment, and finding
 commands for the active review. In noninteractive setup use
 `--antigravity-review-permission allow` to make that choice explicitly.
-Antigravity's own ask and deny rules still apply. Doomer's upload approval
-and Antigravity's workspace trust are separate.
+Antigravity can still ask before a review command connects to the watcher
+outside its terminal sandbox. Doomer's upload approval and Antigravity's
+workspace trust are separate.
 
 Run `npx @doomerlabs/doomer@beta doctor --repo /path/to/checkout` to check the
 installation. Use `doctor --test-session` for a live hook and watcher test

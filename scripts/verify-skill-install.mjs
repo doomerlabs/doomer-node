@@ -51,7 +51,21 @@ try {
   assert.match(await readFile(join(home, '.agents/skills/doomer/SKILL.md'), 'utf8'), /^name:\s*doomer\s*$/m);
   const hooks = JSON.parse(await readFile(join(home, '.codex/hooks.json'), 'utf8'));
   assert.ok(hooks.hooks.UserPromptSubmit.some(group => group.hooks.some(hook => hook.command.includes(' watch agent '))));
-  console.log('Packed-artifact isolated install passed: pinned Go CLI, pinned skill, explicit upload approval check and separate Codex hook installation.');
+
+  const agySetup = ['onboard', '--agent', 'antigravity', '--antigravity-review-permission', 'allow', '--api-url', 'http://127.0.0.1:1/api', '--json'];
+  await assert.rejects(runManager(agySetup), /Upload approval is required/);
+  const antigravity = JSON.parse((await runManager([...agySetup, '--approve-uploads'])).stdout);
+  assert.equal(antigravity.ready, true);
+  assert.equal(antigravity.uploadApproved, true);
+  assert.equal(antigravity.api, 'http://127.0.0.1:1/api', 'the rehearsal grant is limited to loopback');
+  assert.equal(antigravity.antigravityReviewPermission, 'allow');
+  assert.match(await readFile(join(home, '.gemini/config/skills/doomer/SKILL.md'), 'utf8'), /^name:\s*doomer\s*$/m);
+  const diagnosed = JSON.parse((await runManager(['doctor', '--json'])).stdout);
+  const agyHooks = diagnosed.hooks.find(hook => hook.agent === 'antigravity');
+  assert.equal(agyHooks?.configured, true);
+  assert.equal(agyHooks.enabled, true);
+  assert.equal(agyHooks.activation, 'unverified', 'an installed hook still needs an Antigravity session');
+  console.log('Packed-artifact isolated install passed: pinned Go CLI and skill, Codex and Antigravity hooks, and separate upload approval.');
 } finally {
   await rm(home, { recursive: true, force: true });
 }
