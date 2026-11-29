@@ -43,10 +43,7 @@ export async function hookFiles(agent) {
     for (const file of recorded) {
       if (typeof file !== 'string' || !isAbsolute(file)) continue;
       if (file === files[0]) profiles.push(file);
-      else if (antigravityProjectPath(file) && file !== resolve(hookFile('codex'))) {
-        await requireIgnoredAntigravityHook(file);
-        profiles.push(file);
-      }
+      else if (antigravityProjectPath(file) && file !== resolve(hookFile('codex'))) profiles.push(file);
     }
     return profiles.length ? [...new Set(profiles)] : files;
   }
@@ -73,8 +70,7 @@ export async function hookFiles(agent) {
   return files;
 }
 
-async function requireIgnoredAntigravityHook(file) {
-  if (file === hookFile('antigravity')) return;
+async function antigravityCheckout(file) {
   if (!antigravityProjectPath(file)) throw new Error(`Invalid Antigravity hook location: ${file}`);
   const directory = dirname(dirname(file));
   const repo = await run('git', ['-C', directory, 'rev-parse', '--show-toplevel'], { timeout: 5000 })
@@ -88,6 +84,12 @@ async function requireIgnoredAntigravityHook(file) {
       if (path === file ? !info.isFile() : !info.isDirectory()) throw new Error(`Antigravity project hooks require a local directory and a regular file: ${path}`);
     } catch (error) { if (error.code !== 'ENOENT') throw error; }
   }
+  return directory;
+}
+
+async function requireIgnoredAntigravityHook(file) {
+  if (file === hookFile('antigravity')) return;
+  const directory = await antigravityCheckout(file);
   const relative = '.agents/hooks.json';
   for (const path of [relative, relative + '.before-doomer-node-copy']) {
     try { await run('git', ['-C', directory, 'check-ignore', '--quiet', '--', path]); }
@@ -286,6 +288,7 @@ async function installHookFile(agent, executable, file, editTargets) {
 }
 async function checkHookFile(agent, executable, file, editTargets) {
   try {
+    if (agent === 'antigravity' && file !== hookFile(agent)) await antigravityCheckout(file);
     const config = await readJSON(file, {});
     if (agent === 'antigravity') {
       const handlers = antigravityHandlers(config);
@@ -332,8 +335,12 @@ export async function installHooks(agent, executable = nativePath()) {
   if (agent === 'antigravity' && !await supportsAntigravity(executable)) throw new Error('Antigravity hooks require a newer Doomer CLI with Antigravity support.');
   if (agent === 'copilot' && !await supportsCopilot(executable)) throw new Error('GitHub Copilot hooks require a newer Doomer CLI with Copilot support.');
   const editTargets = await supportsEditTargets(agent, executable);
+  const files = await hookFiles(agent);
+  if (agent === 'antigravity') {
+    for (const file of files) await requireIgnoredAntigravityHook(file);
+  }
   const results = [];
-  for (const file of await hookFiles(agent)) results.push(await installHookFile(agent, executable, file, editTargets));
+  for (const file of files) results.push(await installHookFile(agent, executable, file, editTargets));
   return { agent, file: results[0].file, changed: results.some(result => result.changed), profiles: results, ...editTargetStatus(agent, editTargets) };
 }
 
