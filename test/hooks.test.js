@@ -3,7 +3,8 @@ import assert from 'node:assert/strict';
 import { mkdtemp, mkdir, writeFile, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { mergeHooks, hookCommand, installHooks, checkHooks, withoutOwnedHooks } from '../src/hooks.js';
+import { mergeHooks, hookCommand, installHooks, checkHooks, removeHooks, withoutOwnedHooks } from '../src/hooks.js';
+import { exec } from './helpers.js';
 
 test('hook repair is idempotent and preserves old Doomer, unrelated hooks, permissions and trust', () => {
   const original = { permissions: { deny: ['Bash(curl *)'] }, disableAllHooks: true, hooks: {
@@ -72,6 +73,27 @@ test('Antigravity repair uses native flat and grouped events and preserves other
   assert.deepEqual(mergeHooks(installed, 'antigravity', executable), installed);
   group.Stop[0].command = 'unrelated';
   assert.throws(() => mergeHooks(installed, 'antigravity', executable), /another installer/);
+});
+
+test('Antigravity removal requires a checkout root and preserves other hook groups', async t => {
+  const repo = await mkdtemp(join(tmpdir(), 'doomer-agy-hook-removal-'));
+  t.after(() => rm(repo, { recursive: true, force: true }));
+  await exec('git', ['init', '--quiet', repo]);
+  await writeFile(join(repo, '.git', 'info', 'exclude'), '.agents/hooks.json\n.agents/hooks.json.*\n');
+  const foreign = { custom: { Stop: [{ command: 'other' }] } };
+  const config = JSON.stringify(mergeHooks(foreign, 'antigravity', '/bin/doomer'));
+  const nested = join(repo, 'vendor', '.agents');
+  await mkdir(nested, { recursive: true });
+  const nestedHook = join(nested, 'hooks.json');
+  await writeFile(nestedHook, config);
+  await assert.rejects(removeHooks(nestedHook), /require a Git checkout root/);
+  assert.equal(await readFile(nestedHook, 'utf8'), config);
+  const project = join(repo, '.agents');
+  await mkdir(project);
+  const projectHook = join(project, 'hooks.json');
+  await writeFile(projectHook, config);
+  assert.deepEqual(await removeHooks(projectHook), { removed: true, codex: false });
+  assert.deepEqual(JSON.parse(await readFile(projectHook)), foreign);
 });
 
 test('production and development hook slots stay stable across reinstalls', t => {

@@ -84,11 +84,14 @@ export async function setup(options, mode) {
   if (options['skill-source'] && (!isAbsolute(options['skill-source']) || !await exists(join(options['skill-source'], 'skills', 'doomer', 'SKILL.md')))) {
     throw new Error('--skill-source must be an absolute local checkout containing skills/doomer/SKILL.md.');
   }
-  if (['claude-review-permission', 'reviewer-policy'].some(key => options[key])) {
+  if (['claude-review-permission', 'reviewer-policy', 'antigravity-project-hooks', 'antigravity-review-permission'].some(key => options[key])) {
     const selected = mode === 'update' ? (await readState()).agents
       : options['no-hooks'] ? [] : options.agent?.split(',').map(agent => agent.trim());
     if (selected && options['claude-review-permission'] && !selected.includes('claude')) throw new Error('--claude-review-permission requires selecting claude.');
     if (selected && options['reviewer-policy'] && !selected.includes('codex')) throw new Error('--reviewer-policy requires selecting codex.');
+    for (const flag of ['antigravity-project-hooks', 'antigravity-review-permission']) {
+      if (selected && options[flag] && !selected.includes('antigravity')) throw new Error(`--${flag} requires selecting antigravity.`);
+    }
   }
   const retry = managerCommand(mode, { api: options['api-url'], cliVersion: options['cli-version'] });
   const failureFile = join(paths().home, 'last-install-failure.json');

@@ -1,6 +1,6 @@
 import { homedir } from 'node:os';
 import { basename, join, dirname, resolve, isAbsolute } from 'node:path';
-import { readFile, readdir, lstat } from 'node:fs/promises';
+import { readFile, readdir, lstat, realpath } from 'node:fs/promises';
 import { atomicWrite, quote, readJSON, readState, locked, paths, nativePath, changeState, developmentInstall, run } from './system.js';
 import { supportsCopilot, supportsAntigravity } from './native.js';
 
@@ -8,9 +8,7 @@ export const agentLabels = { claude: 'Claude Code', codex: 'Codex', copilot: 'Gi
 export const agents = Object.keys(agentLabels);
 const antigravityTimeouts = { PreInvocation: 45, PreToolUse: 25, Stop: 60 };
 const antigravityHome = () => join(homedir(), '.gemini', 'config');
-export const isAntigravityHookFile = file => basename(file) === 'hooks.json' && (
-  basename(dirname(file)) === '.agents' || (basename(dirname(file)) === 'config' && basename(dirname(dirname(file))) === '.gemini')
-);
+const antigravityProjectPath = file => basename(file) === 'hooks.json' && basename(dirname(file)) === '.agents';
 const copilotHookFilename = 'doomer-node.json';
 const copilotTimeouts = { userPromptSubmitted: 45, preToolUse: 25, postToolUse: 10, agentStop: 60, sessionEnd: 15 };
 export const events = ['UserPromptSubmit', 'Stop', 'Interrupt', 'SessionEnd', 'PermissionDenied', 'PreToolUse'];
@@ -41,7 +39,15 @@ export async function hookFiles(agent) {
   }
   if (agent === 'antigravity') {
     const { hookFiles: recorded = [] } = await readState();
-    const profiles = recorded.filter(file => typeof file === 'string' && isAbsolute(file) && isAntigravityHookFile(file));
+    const profiles = [];
+    for (const file of recorded) {
+      if (typeof file !== 'string' || !isAbsolute(file)) continue;
+      if (file === files[0]) profiles.push(file);
+      else if (antigravityProjectPath(file) && file !== resolve(hookFile('codex'))) {
+        await requireIgnoredAntigravityHook(file);
+        profiles.push(file);
+      }
+    }
     return profiles.length ? [...new Set(profiles)] : files;
   }
   if (agent !== 'codex') return files;
@@ -68,7 +74,14 @@ export async function hookFiles(agent) {
 }
 
 async function requireIgnoredAntigravityHook(file) {
-  if (basename(dirname(file)) !== '.agents') return;
+  if (file === hookFile('antigravity')) return;
+  if (!antigravityProjectPath(file)) throw new Error(`Invalid Antigravity hook location: ${file}`);
+  const directory = dirname(dirname(file));
+  const repo = await run('git', ['-C', directory, 'rev-parse', '--show-toplevel'], { timeout: 5000 })
+    .then(out => out.toString().trim(), () => '');
+  if (!repo || await realpath(repo) !== await realpath(directory)) {
+    throw new Error(`Antigravity project hooks require a Git checkout root: ${file}`);
+  }
   for (const path of [dirname(file), file]) {
     try {
       const info = await lstat(path);
@@ -77,7 +90,7 @@ async function requireIgnoredAntigravityHook(file) {
   }
   const relative = '.agents/hooks.json';
   for (const path of [relative, relative + '.before-doomer-node-copy']) {
-    try { await run('git', ['-C', dirname(dirname(file)), 'check-ignore', '--quiet', '--', path]); }
+    try { await run('git', ['-C', directory, 'check-ignore', '--quiet', '--', path]); }
     catch { throw new Error(`Git must ignore the local Antigravity hook and its backups: ${file}`); }
   }
 }
@@ -178,21 +191,31 @@ function withoutAntigravityHooks(config) {
   return next;
 }
 
-export async function removeHooks(file) {
+export async function removeHooks(file, codex = false) {
   // Read first: an absent configuration is a no-op, not a directory to create.
   let original;
-  try { original = await readFile(file, 'utf8'); } catch (error) { if (error.code === 'ENOENT') return false; throw error; }
+  try { original = await readFile(file, 'utf8'); } catch (error) { if (error.code === 'ENOENT') return { removed: false }; throw error; }
+  const antigravity = !codex && (file === hookFile('antigravity') || antigravityProjectPath(file));
+  if (antigravity) {
+    if (!Object.hasOwn(JSON.parse(original), antigravityGroup())) return { removed: false };
+    await requireIgnoredAntigravityHook(file);
+  }
   await requireIgnoredProjectHook(file);
   return locked(file, async () => {
     original = await readFile(file, 'utf8');
     const config = JSON.parse(original);
-    const antigravity = isAntigravityHookFile(file);
     const next = antigravity ? withoutAntigravityHooks(config) : withoutOwnedHooks(config, basename(file) === copilotHookFilename);
-    if (antigravity && JSON.stringify(next) !== JSON.stringify(config)) await requireIgnoredAntigravityHook(file);
-    if (JSON.stringify(next) === JSON.stringify(config)) return false;
+    if (JSON.stringify(next) === JSON.stringify(config)) return { removed: false };
+    if (antigravity) await requireIgnoredAntigravityHook(file);
+    const removedCodex = codex || (basename(file) === 'hooks.json' && !antigravity &&
+      [...events, ...retiredEvents].some(event => {
+        const groups = config.hooks?.[event];
+        return Array.isArray(groups) && groups.some(group =>
+          group.hooks.some(hook => owned(hook) && hook.command.split(/\s+/).includes('--agent=codex')));
+      }));
     await atomicWrite(`${file}.before-doomer-node-uninstall-${Date.now()}`, original);
     await atomicWrite(file, `${JSON.stringify(next, null, 2)}\n`);
-    return true;
+    return { removed: true, codex: removedCodex };
   });
 }
 
