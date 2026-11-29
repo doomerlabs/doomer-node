@@ -2,7 +2,7 @@ import { readFile, readdir, lstat, readlink, realpath, rm } from 'node:fs/promis
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { homedir, tmpdir } from 'node:os';
 import { setTimeout as sleep } from 'node:timers/promises';
-import { agents, hookFile, globalSkillPaths, removeHooks } from './hooks.js';
+import { agents, hookFile, globalSkillPaths, removeHooks, isAntigravityHookFile } from './hooks.js';
 import { paths, nativePath, developmentInstall, packageRoot, readState, otherState, readJSON, writeJSON, changeState, exists, locked, run, hash, hasInstaller } from './system.js';
 import { endpoint } from './api.js';
 import { removeClaudeReviewPermission } from './claude-policy.js';
@@ -100,7 +100,7 @@ export async function uninstall() {
   if(await exists(p.state)) await changeState(s=>{s.grants=[];});
   const hookFiles=[...new Set([...(state.hookFiles||[]),...agents.map(hookFile)])];
   for (const file of hookFiles) if(await removeHooks(file)) result.removedHooks.push(file);
-  if(result.removedHooks.some(file=>basename(file)==='hooks.json'))result.codexReload=await reloadCodexHooks();
+  if(result.removedHooks.some(file=>basename(file)==='hooks.json' && !isAntigravityHookFile(file)))result.codexReload=await reloadCodexHooks();
   if(homeExists)await stopWatchers(p.home,state);
   const skills=[...new Set([...(state.skillPaths||[]),...globalSkillPaths()])];
   // Remove per-agent links before the shared canonical copy.

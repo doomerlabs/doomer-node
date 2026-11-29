@@ -56,6 +56,24 @@ test('Copilot hook replacement and removal preserve unrelated flat handlers', ()
   assert.throws(() => mergeHooks({ version: 2 }, 'copilot'), /configuration version/);
 });
 
+test('Antigravity repair uses native flat and grouped events and preserves other settings', () => {
+  const original = { custom: { Stop: [{ command: 'other' }] } };
+  const executable = '/dev/doomer';
+  const installed = mergeHooks(original, 'antigravity', executable);
+  assert.deepEqual(installed.custom, original.custom);
+  const group = Object.values(installed).find(value => value.PreInvocation);
+  const handler = (event, timeout) => ({
+    type: 'command', command: `${hookCommand('antigravity', executable)} --event=${event}`, timeout,
+  });
+  assert.deepEqual(group.PreInvocation, [handler('PreInvocation', 45)]);
+  assert.deepEqual(group.PreToolUse, [{ matcher: '.*', hooks: [handler('PreToolUse', 25)] }]);
+  assert.deepEqual(group.Stop, [handler('Stop', 60)]);
+  group.enabled = false;
+  assert.deepEqual(mergeHooks(installed, 'antigravity', executable), installed);
+  group.Stop[0].command = 'unrelated';
+  assert.throws(() => mergeHooks(installed, 'antigravity', executable), /another installer/);
+});
+
 test('production and development hook slots stay stable across reinstalls', t => {
   const previous = process.env.DOOMER_DEV_INSTALL;
   t.after(() => { if (previous === undefined) delete process.env.DOOMER_DEV_INSTALL; else process.env.DOOMER_DEV_INSTALL = previous; });

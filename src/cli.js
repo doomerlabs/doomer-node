@@ -24,8 +24,10 @@ Usage: npx @doomerlabs/doomer <command>
   revoke                       Revoke saved upload approval for this service
 
 Setup options:
-  --agent claude,codex,copilot Agents to configure (picker or detected defaults when omitted)
+  --agent claude,codex,copilot,antigravity  Agents to configure (picker or detected defaults when omitted)
   --copilot-project-hooks      Install Copilot hooks only in the current Git checkout
+  --antigravity-project-hooks  Install Antigravity hooks only in the current Git checkout
+  --antigravity-review-permission allow|decline  Decide approval for active Quick Review commands
   --no-hooks                   Install without automatic review hooks
   --approve-uploads            Approve all Doomer review uploads to this service
   --claude-review-permission allow|decline  Decide scoped Claude review permissions
@@ -50,6 +52,7 @@ export async function main(args) {
     agent: { type: 'string' },
     'claude-review-permission': { type: 'string' }, 'reviewer-policy': { type: 'string' }, 'reviewer-policy-proposal': { type: 'string' },
     'no-hooks': { type: 'boolean' }, 'approve-uploads': { type: 'boolean' }, 'copilot-project-hooks': { type: 'boolean' },
+    'antigravity-project-hooks': { type: 'boolean' }, 'antigravity-review-permission': { type: 'string' },
     repo: { type: 'string' }, 'verify-account': { type: 'boolean' }, 'test-session': { type: 'boolean' },
     'browser-session': { type: 'string' }, 'browser-origin': { type: 'string' },
     'allow-unconfigured-browser-origin': { type: 'boolean' },
@@ -81,6 +84,13 @@ export async function main(args) {
   }
   if (options['copilot-project-hooks'] && options.agent !== undefined && !options.agent.split(',').some(agent => agent.trim() === 'copilot')) {
     throw new Error('--copilot-project-hooks requires selecting copilot.');
+  }
+  if (options['antigravity-project-hooks'] && (!['install', 'onboard'].includes(command) || options['no-hooks'])) {
+    throw new Error('--antigravity-project-hooks requires install or onboard with Antigravity selected.');
+  }
+  if (Object.hasOwn(options, 'antigravity-review-permission') &&
+      (!['allow', 'decline'].includes(options['antigravity-review-permission']) || !['install', 'onboard', 'update'].includes(command))) {
+    throw new Error('--antigravity-review-permission allow|decline requires install, onboard, or update.');
   }
   if (extra.length) throw new Error('Unexpected command arguments. Run npx @doomerlabs/doomer --help.');
   switch (command) {
@@ -120,7 +130,7 @@ export async function main(args) {
         else if (selected !== null) console.log('No agent hooks selected.');
         return 0;
       }
-      const native = await installNative({ requireCopilot: selected.includes('copilot') });
+      const native = await installNative({ agents: selected });
       if (!native.watch) throw new Error('The Go CLI needs the current watch command. Build the current Go branch and rerun with DOOMER_NATIVE_BINARY.');
       const hooks = [];
       for (const agent of selected) hooks.push(await installHooks(agent, native.executable));

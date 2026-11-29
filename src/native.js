@@ -56,11 +56,21 @@ export async function supportsWatch(binary) {
   catch { return false; }
 }
 
-export async function supportsCopilot(binary) {
+async function supportsCapability(binary, capability) {
   try {
     const output = await run(binary, ['runtime-info'], { timeout: 5000, maxBytes: 16384 });
-    return JSON.parse(output).capabilities?.watchCopilotHooks === true;
+    return JSON.parse(output).capabilities?.[capability] === true;
   } catch { return false; }
+}
+
+export const supportsCopilot = binary => supportsCapability(binary, 'watchCopilotHooks');
+export const supportsAntigravity = binary => supportsCapability(binary, 'watchAntigravityHooks');
+
+async function requireAgentHooks(binary, selected) {
+  if (selected.includes('copilot')) await requireCopilotHooks(binary);
+  if (selected.includes('antigravity') && !await supportsAntigravity(binary)) {
+    throw new Error('Antigravity hooks require a newer Doomer CLI with Antigravity support.');
+  }
 }
 
 async function requireCopilotHooks(binary) {
@@ -94,12 +104,12 @@ async function activateNative(native) {
   return { ...native, executable, onPath: (process.env.PATH || '').split(':').includes(dirname(executable)) };
 }
 
-async function installVersion(binary, version, source, requireCopilot = false) {
+async function installVersion(binary, version, source, selected = []) {
   const sha256 = hash(binary);
   const suffix = source === 'local' ? 'dev' : version;
   if (!/^[a-z0-9][a-z0-9._-]*$/i.test(suffix)) throw new Error('Invalid native CLI version.');
   const path = join(dirname(nativePath()), `doomer-${suffix}`);
-  if (requireCopilot) await withStagedNative(binary, requireCopilotHooks);
+  if (selected.length) await withStagedNative(binary, path => requireAgentHooks(path, selected));
   if (source === 'local') {
     const other = await otherState();
     if (other.native?.path === path && other.binaries?.[path]) throw new Error('The other installation uses doomer-dev. Keep production on a released binary before installing a separate development build.');
@@ -148,13 +158,13 @@ async function resolveNative({ update = false, version, packageMetadata = metada
 
 export async function installNative(options = {}) {
   const native = await resolveNative(options);
-  const requireCopilot = options.requireCopilot || (await readState()).agents?.includes('copilot');
+  const selected = [...(await readState()).agents ?? [], ...options.agents ?? [], ...(options.requireCopilot ? ['copilot'] : [])];
   if (native.cached) {
     const { bytes, cached, ...receipt } = native;
-    if (requireCopilot) await requireCopilotHooks(receipt.path);
+    await requireAgentHooks(receipt.path, selected);
     return activateNative({ ...receipt, watch: await supportsWatch(receipt.path) });
   }
-  return installVersion(native.bytes, native.version, native.source, requireCopilot);
+  return installVersion(native.bytes, native.version, native.source, selected);
 }
 
 // Stage a verified candidate without changing the current installation. Go
@@ -162,7 +172,7 @@ export async function installNative(options = {}) {
 export async function withNativeSetup(options, setup) {
   const native = await resolveNative({ ...options, update: true });
   return withStagedNative(native.bytes, async path => {
-    if (options.requireCopilot || (await readState()).agents?.includes('copilot')) await requireCopilotHooks(path);
+    await requireAgentHooks(path, [...(await readState()).agents ?? [], ...options.agents ?? [], ...(options.requireCopilot ? ['copilot'] : [])]);
     const reported = (await run(path, ['--version'], { timeout: 5000 })).toString().trim();
     if (native.source !== 'local' && reported.split(/\s+/)[1] !== native.version) throw new Error('Native CLI version does not match the release manifest.');
     const help = await run(path, ['npm-setup', '--help'], { maxBytes: 16384, timeout: 5000 })
@@ -215,7 +225,7 @@ export async function upgradeNative({ check = false } = {}) {
   if (!check && available) {
     const archive = await download(asset.url, 64 * 1024 * 1024);
     if (hash(archive) !== asset.sha256) throw new Error('Native release checksum mismatch.');
-    await installVersion(archiveBinary(archive), manifest.version, 'stable', state.agents?.includes('copilot'));
+    await installVersion(archiveBinary(archive), manifest.version, 'stable', state.agents ?? []);
   }
   return { state: available ? (check ? 'update_available' : 'updated') : 'current', currentVersion: current.version, latestVersion: manifest.version, manager: 'node' };
 }

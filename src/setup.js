@@ -25,7 +25,7 @@ export async function detectInstalledAgents(env = process.env) {
     let found = false;
     for (const directory of directories) {
       for (const extension of extensions) {
-        const file = join(directory, agent + extension);
+        const file = join(directory, (agent === 'antigravity' ? 'agy' : agent) + extension);
         try {
           await access(file, process.platform === 'win32' ? constants.F_OK : constants.X_OK);
           if ((await stat(file)).isFile()) { found = true; break; }
@@ -44,7 +44,7 @@ export async function selectAgents(options) {
   if (options['no-hooks']) return [];
   if (options.agent !== undefined) {
     const selected = options.agent.split(',').map(agent => agent.trim()).filter(Boolean);
-    if (!selected.length || selected.some(agent => !agents.includes(agent))) throw new Error('Supported agents: claude,codex,copilot. Use --no-hooks for standalone reviews.');
+    if (!selected.length || selected.some(agent => !agents.includes(agent))) throw new Error('Supported agents: claude,codex,copilot,antigravity. Use --no-hooks for standalone reviews.');
     return [...new Set(selected)];
   }
 
@@ -66,7 +66,7 @@ export async function skillPresent(selected = []) {
   const canonical = join(homedir(), '.agents', 'skills', 'doomer', 'SKILL.md');
   const groups = selected.length ? selected.map(agent => {
     const profile = join(agentSkillPath(agent), 'SKILL.md');
-    return agent === 'claude' ? [profile] : [canonical, profile];
+    return ['claude', 'antigravity'].includes(agent) ? [profile] : [canonical, profile];
   }) : [[canonical]];
   for (const locations of groups) {
     let found = false;
@@ -95,8 +95,9 @@ export async function setup(options, mode) {
   let stage = 'native binary preparation';
   let outcome;
   try {
+    const selected = options['no-hooks'] ? [] : (options.agent || '').split(',').map(agent => agent.trim()).filter(Boolean);
     const requireCopilot = options['copilot-project-hooks'] || options.agent?.split(',').some(agent => agent.trim() === 'copilot');
-    outcome = await setupStep('Running the Go installer', retry, () => withNativeSetup({ version: options['cli-version'], requireCopilot }, async native => {
+    outcome = await setupStep('Running the Go installer', retry, () => withNativeSetup({ version: options['cli-version'], requireCopilot, agents: selected }, async native => {
       stage = 'agent setup';
       const args = [
         'npm-setup', '--mode', mode, '--manager-home', paths().home, '--executable', nativePath(),
@@ -105,10 +106,10 @@ export async function setup(options, mode) {
         '--default-skill-source', SKILL_SOURCE, '--skills-npm-option', '--package=skills',
       ];
       if (process.env.npm_execpath) args.push('--npm', process.env.npm_execpath);
-      for (const key of ['agent', 'api-url', 'skill-source', 'claude-review-permission', 'reviewer-policy', 'reviewer-policy-proposal']) {
+      for (const key of ['agent', 'api-url', 'skill-source', 'claude-review-permission', 'reviewer-policy', 'reviewer-policy-proposal', 'antigravity-review-permission']) {
         if (options[key] !== undefined) args.push(`--${key}=${options[key]}`);
       }
-      for (const key of ['no-hooks', 'approve-uploads', 'copilot-project-hooks']) if (options[key]) args.push(`--${key}`);
+      for (const key of ['no-hooks', 'approve-uploads', 'copilot-project-hooks', 'antigravity-project-hooks']) if (options[key]) args.push(`--${key}`);
       if (interactiveTerminal()) args.push('--interactive');
       return JSON.parse((await run(native.path, args, { stdio: ['inherit', 'pipe', 'inherit'], maxBytes: 1024 * 1024 })).toString());
     }));
@@ -160,6 +161,7 @@ export async function doctor({ policy, fix = false, apiURL, repo, runtime = fals
   const ready = cli && inspection.nativeStatus === 'available' && automaticReviews && inspection.commandInstalled && skill && hooks.every(h => h.configured && h.enabled);
   const result = { ready, cli, ...(repairs ? { repairs } : {}), ...inspection, automaticReviews, version: state.cliVersion || null,
     claudeReviewPermission: state.claudeReviewPermission?.decision || 'unverified',
+    antigravityReviewPermission: state.antigravityReviewPermission || 'unconfigured',
     executable: state.executable || null, skill: skill ? 'installed' : 'missing', hooks,
     uploadGrants: state.grants.map(({ scope, repo, api, agents }) => ({ scope: scope || 'repository', repo, api, agents })) };
   if (runtime) {

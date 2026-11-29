@@ -2,10 +2,15 @@ import { homedir } from 'node:os';
 import { basename, join, dirname, resolve, isAbsolute } from 'node:path';
 import { readFile, readdir, lstat } from 'node:fs/promises';
 import { atomicWrite, quote, readJSON, readState, locked, paths, nativePath, changeState, developmentInstall, run } from './system.js';
-import { supportsCopilot } from './native.js';
+import { supportsCopilot, supportsAntigravity } from './native.js';
 
-export const agentLabels = { claude: 'Claude Code', codex: 'Codex', copilot: 'GitHub Copilot CLI' };
+export const agentLabels = { claude: 'Claude Code', codex: 'Codex', copilot: 'GitHub Copilot CLI', antigravity: 'Antigravity CLI' };
 export const agents = Object.keys(agentLabels);
+const antigravityTimeouts = { PreInvocation: 45, PreToolUse: 25, Stop: 60 };
+const antigravityHome = () => join(homedir(), '.gemini', 'config');
+export const isAntigravityHookFile = file => basename(file) === 'hooks.json' && (
+  basename(dirname(file)) === '.agents' || (basename(dirname(file)) === 'config' && basename(dirname(dirname(file))) === '.gemini')
+);
 const copilotHookFilename = 'doomer-node.json';
 const copilotTimeouts = { userPromptSubmitted: 45, preToolUse: 25, postToolUse: 10, agentStop: 60, sessionEnd: 15 };
 export const events = ['UserPromptSubmit', 'Stop', 'Interrupt', 'SessionEnd', 'PermissionDenied', 'PreToolUse'];
@@ -18,7 +23,8 @@ export function hookFile(agent) {
   if (agent === 'claude') return join(process.env.CLAUDE_CONFIG_DIR || join(homedir(), '.claude'), 'settings.json');
   if (agent === 'codex') return join(process.env.CODEX_HOME || join(homedir(), '.codex'), 'hooks.json');
   if (agent === 'copilot') return join(copilotHome(), 'hooks', copilotHookFilename);
-  throw new Error(`Unsupported agent ${agent}. Choose claude, codex or copilot.`);
+  if (agent === 'antigravity') return join(antigravityHome(), 'hooks.json');
+  throw new Error(`Unsupported agent ${agent}. Choose claude, codex, copilot, or antigravity.`);
 }
 
 const copilotHome = () => resolve(process.env.COPILOT_HOME || join(homedir(), '.copilot'));
@@ -32,6 +38,11 @@ export async function hookFiles(agent) {
     const copilot = recorded.filter(file => typeof file === 'string' && isAbsolute(file) &&
       basename(file) === copilotHookFilename && basename(dirname(file)) === 'hooks');
     return copilot.length ? [...new Set(copilot)] : files;
+  }
+  if (agent === 'antigravity') {
+    const { hookFiles: recorded = [] } = await readState();
+    const profiles = recorded.filter(file => typeof file === 'string' && isAbsolute(file) && isAntigravityHookFile(file));
+    return profiles.length ? [...new Set(profiles)] : files;
   }
   if (agent !== 'codex') return files;
   const candidates = [join(homedir(), '.codex', 'hooks.json')];
@@ -54,6 +65,21 @@ export async function hookFiles(agent) {
     if (content.includes(marker()) || content.includes('--managed-task-adapter')) files.push(file);
   }
   return files;
+}
+
+async function requireIgnoredAntigravityHook(file) {
+  if (basename(dirname(file)) !== '.agents') return;
+  for (const path of [dirname(file), file]) {
+    try {
+      const info = await lstat(path);
+      if (path === file ? !info.isFile() : !info.isDirectory()) throw new Error(`Antigravity project hooks require a local directory and a regular file: ${path}`);
+    } catch (error) { if (error.code !== 'ENOENT') throw error; }
+  }
+  const relative = '.agents/hooks.json';
+  for (const path of [relative, relative + '.before-doomer-node-copy']) {
+    try { await run('git', ['-C', dirname(dirname(file)), 'check-ignore', '--quiet', '--', path]); }
+    catch { throw new Error(`Git must ignore the local Antigravity hook and its backups: ${file}`); }
+  }
 }
 
 async function requireIgnoredProjectHook(file) {
@@ -123,6 +149,35 @@ export function withoutOwnedHooks(config, copilot = false) {
   return next;
 }
 
+const antigravityGroup = () => marker().slice('--owner='.length);
+
+function antigravityHandlers(config, name = antigravityGroup()) {
+  if (!object(config)) throw new Error('Invalid Antigravity hook settings.');
+  const group = config[name];
+  if (group === undefined) return {};
+  if (!object(group) || ('enabled' in group && typeof group.enabled !== 'boolean') ||
+      Object.keys(group).some(key => key !== 'enabled' && !Object.hasOwn(antigravityTimeouts, key))) {
+    throw new Error(`Invalid Antigravity hook group ${name}.`);
+  }
+  return Object.fromEntries(Object.keys(antigravityTimeouts).map(event => {
+    const entries = group[event] ?? [];
+    if (!Array.isArray(entries) || entries.some(entry => !object(entry) || (event === 'PreToolUse' &&
+      (!Array.isArray(entry.hooks) || entry.hooks.some(handler => !object(handler)))))) {
+      throw new Error(`Invalid Antigravity ${event} hooks.`);
+    }
+    return [event, event === 'PreToolUse' ? entries.flatMap(entry => entry.hooks) : entries];
+  }));
+}
+
+function withoutAntigravityHooks(config) {
+  if (Object.values(antigravityHandlers(config)).flat().some(handler => !owned(handler))) {
+    throw new Error('Antigravity hook group contains a command owned by another installer.');
+  }
+  const next = { ...config };
+  delete next[antigravityGroup()];
+  return next;
+}
+
 export async function removeHooks(file) {
   // Read first: an absent configuration is a no-op, not a directory to create.
   let original;
@@ -131,7 +186,9 @@ export async function removeHooks(file) {
   return locked(file, async () => {
     original = await readFile(file, 'utf8');
     const config = JSON.parse(original);
-    const next = withoutOwnedHooks(config, basename(file) === copilotHookFilename);
+    const antigravity = isAntigravityHookFile(file);
+    const next = antigravity ? withoutAntigravityHooks(config) : withoutOwnedHooks(config, basename(file) === copilotHookFilename);
+    if (antigravity && JSON.stringify(next) !== JSON.stringify(config)) await requireIgnoredAntigravityHook(file);
     if (JSON.stringify(next) === JSON.stringify(config)) return false;
     await atomicWrite(`${file}.before-doomer-node-uninstall-${Date.now()}`, original);
     await atomicWrite(file, `${JSON.stringify(next, null, 2)}\n`);
@@ -140,6 +197,16 @@ export async function removeHooks(file) {
 }
 
 export function mergeHooks(config, agent, executable = nativePath(), editTargets = false) {
+  if (agent === 'antigravity') {
+    withoutAntigravityHooks(config);
+    const group = Object.fromEntries(Object.entries(antigravityTimeouts).map(([event, timeout]) => {
+      const handler = { type: 'command', command: `${hookCommand(agent, executable)} --event=${event}`, timeout };
+      return [event, event === 'PreToolUse' ? [{ matcher: '.*', hooks: [handler] }] : [handler]];
+    }));
+    const enabled = config[antigravityGroup()]?.enabled;
+    if (enabled !== undefined) group.enabled = enabled;
+    return { ...config, [antigravityGroup()]: group };
+  }
   if (agent === 'copilot') {
     validate(config, true);
     const next = structuredClone(config);
@@ -181,6 +248,7 @@ export function mergeHooks(config, agent, executable = nativePath(), editTargets
 }
 async function installHookFile(agent, executable, file, editTargets) {
   if (agent === 'copilot') await requireIgnoredProjectHook(file);
+  if (agent === 'antigravity') await requireIgnoredAntigravityHook(file);
   await changeState(state => { delete state.hookRoot; state.hookFiles = [...new Set([...(state.hookFiles || []), file])]; });
   return locked(file, async () => {
     let original;
@@ -196,6 +264,19 @@ async function installHookFile(agent, executable, file, editTargets) {
 async function checkHookFile(agent, executable, file, editTargets) {
   try {
     const config = await readJSON(file, {});
+    if (agent === 'antigravity') {
+      const handlers = antigravityHandlers(config);
+      const command = hookCommand(agent, executable);
+      const group = config[antigravityGroup()];
+      const ownedGroup = Object.values(handlers).flat().some(owned);
+      const otherGroup = [config['doomer-node'], config['doomer-node-dev']].filter(value => value && value !== group)
+        .some(value => value.enabled !== false && JSON.stringify(value).includes(' --agent=antigravity '));
+      const configured = Object.entries(antigravityTimeouts).every(([event, timeout]) =>
+        handlers[event]?.length === 1 && handlers[event][0].type === 'command' &&
+        handlers[event][0].timeout === timeout && handlers[event][0].command === `${command} --event=${event}`) &&
+        group?.PreToolUse.length === 1 && group.PreToolUse[0].matcher === '.*';
+      return { agent, file, configured, enabled: group?.enabled !== false, ownedGroup, otherGroup, activation: 'unverified' };
+    }
     validate(config, agent === 'copilot');
     const command = hookCommand(agent, executable);
     const configured = agent === 'copilot'
@@ -225,6 +306,7 @@ function editTargetStatus(agent, editTargets) {
 }
 
 export async function installHooks(agent, executable = nativePath()) {
+  if (agent === 'antigravity' && !await supportsAntigravity(executable)) throw new Error('Antigravity hooks require a newer Doomer CLI with Antigravity support.');
   if (agent === 'copilot' && !await supportsCopilot(executable)) throw new Error('GitHub Copilot hooks require a newer Doomer CLI with Copilot support.');
   const editTargets = await supportsEditTargets(agent, executable);
   const results = [];
@@ -233,6 +315,10 @@ export async function installHooks(agent, executable = nativePath()) {
 }
 
 export async function checkHooks(agent, executable = nativePath(), directory) {
+  if (agent === 'antigravity' && !await supportsAntigravity(executable)) {
+    return { agent, file: hookFile(agent), configured: false, activation: 'unverified',
+      error: 'Antigravity hooks require a newer Doomer CLI with Antigravity support.' };
+  }
   if (agent === 'copilot' && !await supportsCopilot(executable)) {
     return { agent, file: hookFile(agent), configured: false, activation: 'unverified',
       error: 'GitHub Copilot hooks require a newer Doomer CLI with Copilot support.' };
@@ -249,10 +335,29 @@ export async function checkHooks(agent, executable = nativePath(), directory) {
     const userPresent = await present(user);
     files = projectPresent ? (userPresent ? [user, project] : [project]) : [user];
   }
+  if (agent === 'antigravity' && directory !== undefined) {
+    const repo = await run('git', ['-C', directory, 'rev-parse', '--show-toplevel'], { timeout: 5000 }).then(out => out.toString().trim(), () => '');
+    const user = hookFile(agent);
+    const project = repo && join(repo, '.agents', 'hooks.json');
+    const candidates = [user, project].filter(Boolean);
+    const present = [];
+    for (const file of candidates) {
+      if (files.includes(file) || await lstat(file).then(() => true, error => error.code !== 'ENOENT')) present.push(file);
+    }
+    files = present.length ? present : [user];
+  }
   for (const file of files) profiles.push(await checkHookFile(agent, executable, file, editTargets));
   if (agent === 'copilot' && directory !== undefined && profiles.filter(profile => profile.configured).length > 1) {
     return { agent, file: profiles[0].file, profiles, configured: false, activation: 'unverified', conflict: true,
       error: 'Doomer hooks are configured in both the Copilot profile and this checkout. Keep one set for this session.' };
+  }
+  if (agent === 'antigravity' && directory !== undefined) {
+    const active = profiles.filter(profile => profile.enabled && profile.ownedGroup);
+    const competing = profiles.some(profile => profile.otherGroup);
+    const conflict = active.length > 1 || (active.length > 0 && competing);
+    const selected = active[0] || profiles.find(profile => profile.ownedGroup) || profiles[0];
+    return { ...selected, configured: selected.configured && !conflict, profiles, conflict,
+      ...(conflict ? { error: 'Multiple Doomer hook groups are active in this Antigravity checkout. Keep one installation per session.' } : {}) };
   }
   return { agent, file: profiles[0].file, configured: profiles.every(p => p.configured),
     enabled: profiles.every(p => p.enabled !== false), activation: 'unverified', profiles, ...editTargetStatus(agent, editTargets),
