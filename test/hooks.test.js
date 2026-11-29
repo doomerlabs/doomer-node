@@ -99,17 +99,25 @@ test('Antigravity removal requires a checkout root and preserves other hook grou
 test('Antigravity diagnostics report a deleted recorded checkout without changing hook scope', async t => {
   const fixture = await mkdtemp(join(tmpdir(), 'doomer-agy-missing-checkout-'));
   t.after(() => rm(fixture, { recursive: true, force: true }));
-  const previous = process.env.DOOMER_HOME;
-  t.after(() => { if (previous === undefined) delete process.env.DOOMER_HOME; else process.env.DOOMER_HOME = previous; });
-  process.env.DOOMER_HOME = fixture;
+  const names = ['DOOMER_HOME', 'DOOMER_DEV_INSTALL', 'DOOMER_HOOK_ROOT'];
+  const previous = Object.fromEntries(names.map(name => [name, process.env[name]]));
+  t.after(() => {
+    for (const name of names) {
+      if (previous[name] === undefined) delete process.env[name];
+      else process.env[name] = previous[name];
+    }
+  });
+  Object.assign(process.env, { DOOMER_HOME: fixture, DOOMER_DEV_INSTALL: '0' });
+  delete process.env.DOOMER_HOOK_ROOT;
   const file = join(fixture, 'deleted-repo', '.agents', 'hooks.json');
   await writeFile(join(fixture, 'state.json'), JSON.stringify({ hookFiles: [file] }));
   const executable = join(fixture, 'fake-doomer');
   await writeFile(executable, `#!${process.execPath}\nconsole.log('{"capabilities":{"watchAntigravityHooks":true}}');\n`, { mode: 0o755 });
   const diagnosis = await checkHooks('antigravity', executable);
   assert.equal(diagnosis.configured, false);
-  assert.equal(diagnosis.profiles[0].file, file);
-  assert.match(diagnosis.profiles[0].error, /Git checkout root/);
+  const profile = diagnosis.profiles.find(profile => profile.file === file);
+  assert.ok(profile);
+  assert.match(profile.error, /Git checkout root/);
   await assert.rejects(installHooks('antigravity', executable), /Git checkout root/);
 });
 
