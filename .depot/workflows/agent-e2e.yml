@@ -45,7 +45,7 @@ jobs:
         with:
           repository: doomerlabs/doomer
           # Source commit of the published CLI pinned by package.json.
-          ref: 4e21f0dcd8492276aacd5ad13fe71d970f7398d6
+          ref: 795ef78e1900872f4cbaf03ad5303144d99612c6
           path: candidate-cli
           persist-credentials: false
       - uses: actions/setup-go@4dc6199c7b1a012772edbd06daecab0f50c9053c
@@ -101,7 +101,7 @@ jobs:
           if os.environ.get('GITHUB_EVENT_NAME') == 'workflow_dispatch': args.append('--full-suite')
           args += ['--cli-archive',os.environ['CANDIDATE_ARCHIVE'],'--candidate-label',os.environ['CANDIDATE_VERSION'],
                    '--node-source',os.environ['COMPONENT_SOURCE'],
-                   '--skills-ref','f76d9d70b549d767fadf95a6207a082829a66c66']
+                   '--skills-ref','8a0fdc54585053668563ebf2b549dc333c6e4c27']
           raise SystemExit(subprocess.call(args))
           PYTHON
       - name: Validate selected result evidence
