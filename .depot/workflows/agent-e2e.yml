@@ -45,7 +45,7 @@ jobs:
         with:
           repository: doomerlabs/doomer
           # Source commit of the published CLI pinned by package.json.
-          ref: 795ef78e1900872f4cbaf03ad5303144d99612c6
+          ref: 48f2e8d8e254a072d388427f4b0566d1ca4adb8b
           path: candidate-cli
           persist-credentials: false
       - uses: actions/setup-go@4dc6199c7b1a012772edbd06daecab0f50c9053c
