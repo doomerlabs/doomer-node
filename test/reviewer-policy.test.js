@@ -34,6 +34,16 @@ test('a newly blocked proposal rejects an explicit decision, while diagnostic ou
   await assert.rejects(configureReviewerPolicy(process.execPath, {
     'api-url': api, 'reviewer-policy': 'allow', 'reviewer-policy-proposal': 'scope-digest',
   }, ask, execute), /Reviewer policy changed/);
+  inspections = 0;
+  const configured = { ...pending, state: 'configured' };
+  const replacement = { ...pending, install_command: [process.execPath, '--proposal', 'replacement-digest', '--decision', 'allow'] };
+  await assert.rejects(configureReviewerPolicy(process.execPath, {
+    'api-url': api, 'reviewer-policy': 'allow', 'reviewer-policy-proposal': 'scope-digest',
+  }, ask, async (_exe, args) => {
+    assert.equal(args.includes('--decision'), false);
+    return Buffer.from(JSON.stringify({ policies: inspections++ === 0 ? [pending] : [configured, replacement] }));
+  }), /Reviewer policy changed/);
+  inspections = 1;
   let transcript = '';
   const output = { write: text => { transcript += text; } };
   await configureReviewerPolicy(process.execPath, { 'api-url': api, output }, ask, execute);

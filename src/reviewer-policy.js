@@ -45,6 +45,12 @@ function proposalDigest(policy) {
   return index >= 0 ? policy.install_command[index + 1] : undefined;
 }
 
+function matchesReviewedProposal(policies, digest) {
+  if (!digest) return false;
+  const pending = policies.filter(policy => !['configured', 'declined', 'blocked'].includes(policy.state));
+  return (pending.length ? pending : policies).some(policy => proposalDigest(policy) === digest);
+}
+
 // The Go CLI resolves credentials and owns policy scope, merges and declines.
 // Never infer reviewer authorization from upload approval or hook trust.
 async function configureSingleReviewerPolicy(executable, options, pick = select, execute = run) {
@@ -54,7 +60,7 @@ async function configureSingleReviewerPolicy(executable, options, pick = select,
   const requestedDecision = options['reviewer-policy'];
   const digest = options['reviewer-policy-proposal'];
   if (requestedDecision && result.activation === 'not_required') throw new Error('Upload consent is required before deciding a reviewer policy; no decision was applied.');
-  if (requestedDecision && !result.policies.some(policy => digest && proposalDigest(policy) === digest)) {
+  if (requestedDecision && !matchesReviewedProposal(result.policies, digest)) {
     throw new Error('Reviewer policy changed or has not been reviewed. Display the current proposal and pass its --reviewer-policy-proposal digest with the decision.');
   }
   for (const policy of result.policies) {
@@ -120,8 +126,7 @@ export async function configureReviewerPolicy(executable, options, pick = select
     const inspected = await inspectReviewerPolicies(executable, options, execute);
     if (inspected.profiles.every(p => p.activation === 'not_required')) throw new Error('Upload consent is required before deciding a reviewer policy; no decision was applied.');
     const digest = options['reviewer-policy-proposal'];
-    targets = inspected.profiles.filter(p => !p.error && p.policies.some(policy =>
-      digest && proposalDigest(policy) === digest)).map(p => p.file);
+    targets = inspected.profiles.filter(p => !p.error && matchesReviewedProposal(p.policies, digest)).map(p => p.file);
     if (!targets.length) throw new Error([inspected.error, 'A matching reviewed proposal is required. Display the current proposal and pass its --reviewer-policy-proposal digest with the decision.'].filter(Boolean).join(' '));
   }
   for (const file of targets) {
