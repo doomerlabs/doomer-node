@@ -194,3 +194,15 @@ test('failed policy inspection requests a diagnostic retry rather than reinstall
   assert.match(issue.instruction,/unknown, not missing/);
   assert.doesNotMatch(issue.command,/onboard/);
 });
+
+test('blocked current policy displays its specific administrator action', () => {
+  const action = 'Ask your Codex administrator to inspect guardian_policy_config.';
+  const result = installationGuidance({
+    ...installed(),
+    codexReviewPolicy: { policies: [{ state: 'blocked', action }] },
+  }, { uploadApproved: true });
+  assert.equal(result.reviewerAuthorization.policy, 'blocked');
+  assert.equal(result.reviewConfigured, false);
+  assert.deepEqual(result.issues.map(({ code, instruction, command }) => [code, instruction, command]),
+    [['reviewer_policy_blocked', action, undefined]]);
+});

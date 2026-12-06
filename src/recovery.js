@@ -40,7 +40,10 @@ export function installationGuidance(result, { api, uploadApproved, localNative 
   else if (result.codexReviewPolicy?.policies.some(p => p.state === 'declined')) {
     add('reviewer_policy_declined', 'Codex reviewer authorization was declined.', null, 'The saved decline is preserved. Revisit that decision explicitly before enabling automatic review authorization.');
   }
-  if (!result.codexReviewPolicy?.error && result.codexReviewPolicy?.policies.some(p => !['configured', 'declined'].includes(p.state))) {
+  for (const policy of result.codexReviewPolicy?.policies || []) {
+    if (policy.state === 'blocked') add('reviewer_policy_blocked', 'Codex reviewer policy requires action.', null, policy.action);
+  }
+  if (!result.codexReviewPolicy?.error && result.codexReviewPolicy?.policies.some(p => ['missing', 'migration_required'].includes(p.state))) {
     add('reviewer_policy_missing', 'Codex reviewer authorization needs a separate decision.', managerCommand('onboard', { agents, api }), 'Use “View exact changes” to inspect the policy before allowing it. The full proposal is also available with --json.');
   }
   if (!uploadApproved) add('uploads_not_approved', 'Source uploads are not approved for this service. Automatic reviews will not run.', managerCommand('onboard', { agents, api }), 'Review the upload prompt and approve only if you want reviews. Declining keeps uploads off.');
@@ -64,7 +67,8 @@ export function installationGuidance(result, { api, uploadApproved, localNative 
     policy: !agents.includes('codex') ? 'not_required'
       : result.codexReviewPolicy?.error ? 'unverified'
       : policyStates.length && policyStates.every(state => state === 'configured') ? 'installed'
-      : policyStates.some(state => !['configured', 'declined'].includes(state)) ? 'missing_or_outdated'
+      : policyStates.includes('blocked') ? 'blocked'
+      : policyStates.some(state => ['missing', 'migration_required'].includes(state)) ? 'missing_or_outdated'
       : policyStates.includes('declined') ? 'declined' : 'unverified',
     activation: agents.includes('codex') ? 'unverified' : 'not_required',
   };

@@ -47,6 +47,10 @@ async function configureSingleReviewerPolicy(executable, options, pick = select,
   let installedPolicy = false;
   if (options['reviewer-policy'] && result.activation === 'not_required') throw new Error('Upload consent is required before deciding a reviewer policy; no decision was applied.');
   for (const policy of result.policies) {
+    if (policy.state === 'blocked') {
+      if (!options.json) (options.output || process.stderr).write(`${policy.action}\n`);
+      continue;
+    }
     if (policy.state === 'configured' || policy.state === 'declined') {
       if (!options.json) {
         const message = options['reviewer-policy']
