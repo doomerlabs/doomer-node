@@ -146,7 +146,7 @@ test('recovery commands preserve the selected installer channel', () => {
 
 
 test('reviewer diagnostics distinguish consent, installed policy and unverified activation', () => {
-  for (const [state, policy, issue] of [['configured','installed',undefined], ['missing','missing_or_outdated','reviewer_policy_missing'], ['declined','declined','reviewer_policy_declined']]) {
+  for (const [state, policy, issue] of [['configured','installed',undefined], ['missing','missing_or_outdated','reviewer_policy_missing'], ['declined','declined','reviewer_policy_declined'], ['migration_pending','missing_or_outdated','reviewer_policy_missing']]) {
     const result = installationGuidance({ ...installed(), codexReviewPolicy: { policies: [{state}], activation:'unverified' } }, {uploadApproved:true});
     assert.deepEqual(result.reviewerAuthorization, { uploadConsent:'approved', policy, activation:'unverified' });
     assert.equal(result.reviewConfigured, state === 'configured');
@@ -165,9 +165,10 @@ test('mixed policy states preserve declines and offer repair for missing scopes'
 })
 
 test('policy inspection errors do not infer missing scopes',()=>{
- const result=installationGuidance({...installed(),codexReviewPolicy:{error:'inspection failed',policies:[{state:'missing'}]}},{uploadApproved:true})
+ const result=installationGuidance({...installed(),codexReviewPolicy:{error:'inspection failed',policies:[{state:'missing'},{state:'blocked',action:'Ask the administrator.'}]}},{uploadApproved:true})
  assert.equal(result.reviewerAuthorization.policy, 'unverified')
  assert.deepEqual(result.issues.map(i=>i.code), ['reviewer_policy_unavailable'])
+ assert.equal(result.reviewConfigured, false)
 })
 
 
@@ -193,4 +194,16 @@ test('failed policy inspection requests a diagnostic retry rather than reinstall
   assert.match(issue.command,/ doctor /);
   assert.match(issue.instruction,/unknown, not missing/);
   assert.doesNotMatch(issue.command,/onboard/);
+});
+
+test('blocked current policy displays its specific administrator action', () => {
+  const action = 'Ask your Codex administrator to inspect guardian_policy_config.';
+  const result = installationGuidance({
+    ...installed(),
+    codexReviewPolicy: { policies: [{ state: 'blocked', action }] },
+  }, { uploadApproved: true });
+  assert.equal(result.reviewerAuthorization.policy, 'blocked');
+  assert.equal(result.reviewConfigured, false);
+  assert.deepEqual(result.issues.map(({ code, instruction, command }) => [code, instruction, command]),
+    [['reviewer_policy_blocked', action, undefined]]);
 });

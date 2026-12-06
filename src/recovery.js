@@ -36,11 +36,18 @@ export function installationGuidance(result, { api, uploadApproved, localNative 
     else if (!hook.configured) add('hooks_missing', `${hook.agent} hooks need repair in ${(hook.profiles || [hook]).filter(p => !p.configured).map(p => p.file).join(', ')}.`, managerCommand('install-hooks', { agents: [hook.agent] }));
     else if (!hook.enabled) add('hooks_disabled', `${hook.agent} hooks are disabled in agent settings.`, null, `Enable hooks in ${hook.agent}, then review and trust Doomer in /hooks.`);
   }
-  if (result.codexReviewPolicy?.error) add('reviewer_policy_unavailable', `Reviewer policy inspection could not complete: ${result.codexReviewPolicy.error}`, managerCommand('doctor', { api }), 'Authorization is unknown, not missing. Retry this read-only diagnostic with access to the configured service and credential files; request normal sandbox permission if required. Do not reinstall or change permissions based on this inspection failure.');
-  else if (result.codexReviewPolicy?.policies.some(p => p.state === 'declined')) {
+  const policyInspectionError = result.codexReviewPolicy?.error;
+  const policies = policyInspectionError ? [] : result.codexReviewPolicy?.policies || [];
+  const policyStates = policies.map(policy => policy.state);
+  const policyNeedsDecision = policyStates.some(state => !['configured', 'declined', 'blocked'].includes(state));
+  if (policyInspectionError) add('reviewer_policy_unavailable', `Reviewer policy inspection could not complete: ${policyInspectionError}`, managerCommand('doctor', { api }), 'Authorization is unknown, not missing. Retry this read-only diagnostic with access to the configured service and credential files; request normal sandbox permission if required. Do not reinstall or change permissions based on this inspection failure.');
+  else if (policyStates.includes('declined')) {
     add('reviewer_policy_declined', 'Codex reviewer authorization was declined.', null, 'The saved decline is preserved. Revisit that decision explicitly before enabling automatic review authorization.');
   }
-  if (!result.codexReviewPolicy?.error && result.codexReviewPolicy?.policies.some(p => !['configured', 'declined'].includes(p.state))) {
+  for (const policy of policies) {
+    if (policy.state === 'blocked') add('reviewer_policy_blocked', 'Codex reviewer policy requires action.', null, policy.action);
+  }
+  if (policyNeedsDecision) {
     add('reviewer_policy_missing', 'Codex reviewer authorization needs a separate decision.', managerCommand('onboard', { agents, api }), 'Use “View exact changes” to inspect the policy before allowing it. The full proposal is also available with --json.');
   }
   if (!uploadApproved) add('uploads_not_approved', 'Source uploads are not approved for this service. Automatic reviews will not run.', managerCommand('onboard', { agents, api }), 'Review the upload prompt and approve only if you want reviews. Declining keeps uploads off.');
@@ -58,13 +65,13 @@ export function installationGuidance(result, { api, uploadApproved, localNative 
     command: managerCommand('onboard', { api }),
     instruction: 'Choose Codex, Claude Code, or GitHub Copilot CLI, review upload permission, then review and trust the hooks in your agent.',
   };
-  const policyStates = result.codexReviewPolicy?.policies.map(p => p.state) || [];
   const reviewerAuthorization = {
     uploadConsent: uploadApproved ? 'approved' : 'not_approved',
     policy: !agents.includes('codex') ? 'not_required'
-      : result.codexReviewPolicy?.error ? 'unverified'
+      : policyInspectionError ? 'unverified'
       : policyStates.length && policyStates.every(state => state === 'configured') ? 'installed'
-      : policyStates.some(state => !['configured', 'declined'].includes(state)) ? 'missing_or_outdated'
+      : policyStates.includes('blocked') ? 'blocked'
+      : policyNeedsDecision ? 'missing_or_outdated'
       : policyStates.includes('declined') ? 'declined' : 'unverified',
     activation: agents.includes('codex') ? 'unverified' : 'not_required',
   };

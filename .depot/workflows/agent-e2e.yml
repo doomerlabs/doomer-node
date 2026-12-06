@@ -38,14 +38,14 @@ jobs:
         with:
           repository: doomerlabs/agent-e2e
           token: ${{ secrets.AGENT_E2E_READ_TOKEN }}
-          ref: 657377543d26def550e65a1f3ac31c9c11304078
+          ref: 85fb89c78b6a6ad69003a008c82296262127c10d
           path: e2e-runner
           persist-credentials: false
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           repository: doomerlabs/doomer
           # Source commit of the published CLI pinned by package.json.
-          ref: 48f2e8d8e254a072d388427f4b0566d1ca4adb8b
+          ref: 732be0bc7a02da8d0d5ab78c4f3fc80c38de9e11
           path: candidate-cli
           persist-credentials: false
       - uses: actions/setup-go@4dc6199c7b1a012772edbd06daecab0f50c9053c

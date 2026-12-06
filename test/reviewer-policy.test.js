@@ -5,6 +5,51 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { configureReviewerPolicy, inspectReviewerPolicies, removeReviewerPolicies } from '../src/reviewer-policy.js';
 
+test('a newly blocked proposal rejects an explicit decision, while diagnostic output is optional', async t => {
+  const home = await mkdtemp(join(tmpdir(), 'blocked-policy-'));
+  const keys = ['HOME', 'DOOMER_HOME', 'CODEX_HOME', 'USERPROFILE'];
+  const previous = Object.fromEntries(keys.map(key => [key, process.env[key]]));
+  t.after(async () => {
+    for (const key of keys) {
+      if (previous[key] === undefined) delete process.env[key];
+      else process.env[key] = previous[key];
+    }
+    await rm(home, { recursive: true, force: true });
+  });
+  process.env.HOME = home;
+  process.env.USERPROFILE = home;
+  process.env.DOOMER_HOME = home;
+  process.env.CODEX_HOME = join(home, 'codex');
+  const api = 'https://doomer.ai/api';
+  await writeFile(join(home, 'state.json'), JSON.stringify({ api, grants: [{ api }] }));
+  const action = 'Ask the Codex administrator to inspect guardian_policy_config.';
+  const blocked = [{ state: 'blocked' }, { state: 'blocked', action }];
+  const pending = { state: 'missing', install_command: [process.execPath, '--proposal', 'scope-digest', '--decision', 'allow'] };
+  let inspections = 0;
+  const ask = () => assert.fail('blocked policy prompted for consent');
+  const execute = async (_exe, args) => {
+    assert.equal(args.includes('--decision'), false);
+    return Buffer.from(JSON.stringify({ policies: inspections++ === 0 ? [pending] : blocked }));
+  };
+  await assert.rejects(configureReviewerPolicy(process.execPath, {
+    'api-url': api, 'reviewer-policy': 'allow', 'reviewer-policy-proposal': 'scope-digest',
+  }, ask, execute), /Reviewer policy changed/);
+  inspections = 0;
+  const configured = { ...pending, state: 'configured' };
+  const replacement = { ...pending, install_command: [process.execPath, '--proposal', 'replacement-digest', '--decision', 'allow'] };
+  await assert.rejects(configureReviewerPolicy(process.execPath, {
+    'api-url': api, 'reviewer-policy': 'allow', 'reviewer-policy-proposal': 'scope-digest',
+  }, ask, async (_exe, args) => {
+    assert.equal(args.includes('--decision'), false);
+    return Buffer.from(JSON.stringify({ policies: inspections++ === 0 ? [pending] : [configured, replacement] }));
+  }), /Reviewer policy changed/);
+  inspections = 1;
+  let transcript = '';
+  const output = { write: text => { transcript += text; } };
+  await configureReviewerPolicy(process.execPath, { 'api-url': api, output }, ask, execute);
+  assert.equal(transcript, `${action}\n`);
+});
+
 test('policy consent is separate, uses Go proposal commands, and preserves explicit declines', async t => {
   const home = await mkdtemp(join(tmpdir(), 'policy-'));
   const previous = process.env.DOOMER_HOME;
