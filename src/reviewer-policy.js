@@ -39,16 +39,27 @@ async function askReviewerPolicy(policy, pick) {
   }
 }
 
+function proposalDigest(policy) {
+  if (policy.state === 'blocked' || !Array.isArray(policy.install_command)) return;
+  const index = policy.install_command.indexOf('--proposal');
+  return index >= 0 ? policy.install_command[index + 1] : undefined;
+}
+
 // The Go CLI resolves credentials and owns policy scope, merges and declines.
 // Never infer reviewer authorization from upload approval or hook trust.
 async function configureSingleReviewerPolicy(executable, options, pick = select, execute = run) {
   const inspect = () => inspectReviewerPolicy(executable, options, execute);
   let result = await inspect();
   let installedPolicy = false;
-  if (options['reviewer-policy'] && result.activation === 'not_required') throw new Error('Upload consent is required before deciding a reviewer policy; no decision was applied.');
+  const requestedDecision = options['reviewer-policy'];
+  const digest = options['reviewer-policy-proposal'];
+  if (requestedDecision && result.activation === 'not_required') throw new Error('Upload consent is required before deciding a reviewer policy; no decision was applied.');
+  if (requestedDecision && !result.policies.some(policy => digest && proposalDigest(policy) === digest)) {
+    throw new Error('Reviewer policy changed or has not been reviewed. Display the current proposal and pass its --reviewer-policy-proposal digest with the decision.');
+  }
   for (const policy of result.policies) {
     if (policy.state === 'blocked') {
-      if (!options.json) (options.output || process.stderr).write(`${policy.action}\n`);
+      if (!options.json && typeof policy.action === 'string' && policy.action.trim()) (options.output || process.stderr).write(`${policy.action}\n`);
       continue;
     }
     if (policy.state === 'configured' || policy.state === 'declined') {
@@ -62,13 +73,10 @@ async function configureSingleReviewerPolicy(executable, options, pick = select,
       }
       continue;
     }
-    let decision = options['reviewer-policy'];
+    if (requestedDecision && proposalDigest(policy) !== digest) continue;
+    let decision = requestedDecision;
     if (!decision && interactiveTerminal()) decision = await askReviewerPolicy(policy, pick);
     if (!decision) continue;
-    if (options['reviewer-policy']) {
-      const digest = policy.install_command?.[policy.install_command.indexOf('--proposal') + 1];
-      if (!digest || options['reviewer-policy-proposal'] !== digest) throw new Error('Reviewer policy changed or has not been reviewed. Display the current proposal and pass its --reviewer-policy-proposal digest with the decision.');
-    }
     // Only execute commands returned for the freshly inspected scope. The Go
     // command revalidates both consent and proposal before applying a decision.
     const command = decision === 'allow' ? policy.install_command : policy.decline_command;
@@ -111,8 +119,9 @@ export async function configureReviewerPolicy(executable, options, pick = select
   if (options['reviewer-policy']) {
     const inspected = await inspectReviewerPolicies(executable, options, execute);
     if (inspected.profiles.every(p => p.activation === 'not_required')) throw new Error('Upload consent is required before deciding a reviewer policy; no decision was applied.');
+    const digest = options['reviewer-policy-proposal'];
     targets = inspected.profiles.filter(p => !p.error && p.policies.some(policy =>
-      policy.install_command?.[policy.install_command.indexOf('--proposal') + 1] === options['reviewer-policy-proposal'])).map(p => p.file);
+      digest && proposalDigest(policy) === digest)).map(p => p.file);
     if (!targets.length) throw new Error([inspected.error, 'A matching reviewed proposal is required. Display the current proposal and pass its --reviewer-policy-proposal digest with the decision.'].filter(Boolean).join(' '));
   }
   for (const file of targets) {
