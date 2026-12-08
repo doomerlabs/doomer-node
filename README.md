@@ -37,7 +37,7 @@ Already running watchers retain their original endpoint; revoke that endpoint
 before switching if you want them stopped.
 
 ```sh
-npx @doomerlabs/doomer install
+npx @doomerlabs/doomer@beta install
 ```
 
 Setup selects Claude Code, Codex, both, or standalone reviews, then:
@@ -83,9 +83,9 @@ requires existing upload approval or an explicit `--approve-uploads` flag.
 Use explicit flags to make scripted installs independent of detection:
 
 ```sh
-npx @doomerlabs/doomer install --agent claude,codex --approve-uploads
-npx @doomerlabs/doomer install --agent copilot --approve-uploads
-npx @doomerlabs/doomer install --no-hooks
+npx @doomerlabs/doomer@beta install --agent claude,codex --approve-uploads
+npx @doomerlabs/doomer@beta install --agent copilot --approve-uploads
+npx @doomerlabs/doomer@beta install --no-hooks
 ```
 
 When interactive setup needs upload approval, **Open browser** lets you sign in
@@ -116,7 +116,7 @@ node bin/doomer.js install
 
 ```sh
 npx skills add 'doomerlabs/skills#018f0a4c0059859edcee4bd8e2f722dd03c80321' --skill doomer --global
-npx @doomerlabs/doomer onboard
+npx @doomerlabs/doomer@beta onboard
 ```
 
 Onboarding recognizes the existing global skill, installs the persistent CLI
@@ -156,11 +156,11 @@ For an expired account login, use `doomer login --device` for the same service a
 ## Hooks and maintenance
 
 ```sh
-npx @doomerlabs/doomer doctor --json
-npx @doomerlabs/doomer install-hooks --agent claude,codex
-npx @doomerlabs/doomer refresh-hooks
-npx @doomerlabs/doomer update
-npx @doomerlabs/doomer revoke
+npx @doomerlabs/doomer@beta doctor --json
+npx @doomerlabs/doomer@beta install-hooks --agent claude,codex
+npx @doomerlabs/doomer@beta refresh-hooks
+npx @doomerlabs/doomer@beta update
+npx @doomerlabs/doomer@beta revoke
 ```
 
 Hooks use global Claude `settings.json`, Codex `hooks.json`, and Copilot CLI's
@@ -224,7 +224,7 @@ onboard again to accept the new global permission.
 ## Uninstall
 
 ```sh
-npx @doomerlabs/doomer uninstall
+npx @doomerlabs/doomer@beta uninstall
 ```
 
 From an unpublished checkout, use `node bin/doomer.js uninstall` or package it
@@ -364,7 +364,7 @@ Interactive setup asks before applying it. For noninteractive setup, review that
 proposal, then rerun the following command using its exact digest:
 
 ```sh
-npx @doomerlabs/doomer onboard --agent codex --reviewer-policy allow --reviewer-policy-proposal DIGEST
+npx @doomerlabs/doomer@beta onboard --agent codex --reviewer-policy allow --reviewer-policy-proposal DIGEST
 ```
 
 Use `decline` to save an explicit refusal; an unanswered proposal stays pending. Existing upload approval
