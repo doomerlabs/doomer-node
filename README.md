@@ -37,7 +37,7 @@ Already running watchers retain their original endpoint; revoke that endpoint
 before switching if you want them stopped.
 
 ```sh
-npx @doomerlabs/doomer install
+npx @doomerlabs/doomer@beta install
 ```
 
 Setup selects Claude Code, Codex, both, or standalone reviews, then:
@@ -55,8 +55,9 @@ Setup selects Claude Code, Codex, both, or standalone reviews, then:
 
 After setup, the summary identifies the selected agents and whether source uploads are approved. Open `/hooks` in each agent to review and trust Doomer. Start a new session if the hooks have not loaded, then give the agent a small coding task. Doomer reviews the changes automatically; a completed review verifies activation. Declining upload approval exits setup for automatic reviews.
 
-The installer also downloads the Go CLI from the official stable channel and
-verifies its archive checksum. It installs versioned executables beside a `~/.local/bin/doomer` symlink, for
+The beta npm manager downloads the exact Go CLI beta pinned by that package and
+verifies its archive checksum. It installs versioned executables beside a
+`~/.local/bin/doomer` symlink, for
 example `doomer-2026.11.12.1`. Updates atomically switch the symlink, so running
 watches finish on the old executable while new watches use the new one.
 For a development build, set `DOOMER_NATIVE_BINARY` to the Go executable you
@@ -83,9 +84,9 @@ requires existing upload approval or an explicit `--approve-uploads` flag.
 Use explicit flags to make scripted installs independent of detection:
 
 ```sh
-npx @doomerlabs/doomer install --agent claude,codex --approve-uploads
-npx @doomerlabs/doomer install --agent copilot --approve-uploads
-npx @doomerlabs/doomer install --no-hooks
+npx @doomerlabs/doomer@beta install --agent claude,codex --approve-uploads
+npx @doomerlabs/doomer@beta install --agent copilot --approve-uploads
+npx @doomerlabs/doomer@beta install --no-hooks
 ```
 
 When interactive setup needs upload approval, **Open browser** lets you sign in
@@ -116,7 +117,7 @@ node bin/doomer.js install
 
 ```sh
 npx skills add 'doomerlabs/skills#018f0a4c0059859edcee4bd8e2f722dd03c80321' --skill doomer --global
-npx @doomerlabs/doomer onboard
+npx @doomerlabs/doomer@beta onboard
 ```
 
 Onboarding recognizes the existing global skill, installs the persistent CLI
@@ -155,12 +156,16 @@ For an expired account login, use `doomer login --device` for the same service a
 
 ## Hooks and maintenance
 
+If an earlier untagged install gave you the old npm manager, run
+`npx @doomerlabs/doomer@beta update` first to update the manager, CLI and skill
+together. Then use the beta diagnostics and hook commands below.
+
 ```sh
-npx @doomerlabs/doomer doctor --json
-npx @doomerlabs/doomer install-hooks --agent claude,codex
-npx @doomerlabs/doomer refresh-hooks
-npx @doomerlabs/doomer update
-npx @doomerlabs/doomer revoke
+npx @doomerlabs/doomer@beta doctor --json
+npx @doomerlabs/doomer@beta install-hooks --agent claude,codex
+npx @doomerlabs/doomer@beta refresh-hooks
+npx @doomerlabs/doomer@beta update
+npx @doomerlabs/doomer@beta revoke
 ```
 
 Hooks use global Claude `settings.json`, Codex `hooks.json`, and Copilot CLI's
@@ -224,7 +229,7 @@ onboard again to accept the new global permission.
 ## Uninstall
 
 ```sh
-npx @doomerlabs/doomer uninstall
+npx @doomerlabs/doomer@beta uninstall
 ```
 
 From an unpublished checkout, use `node bin/doomer.js uninstall` or package it
@@ -364,7 +369,7 @@ Interactive setup asks before applying it. For noninteractive setup, review that
 proposal, then rerun the following command using its exact digest:
 
 ```sh
-npx @doomerlabs/doomer onboard --agent codex --reviewer-policy allow --reviewer-policy-proposal DIGEST
+npx @doomerlabs/doomer@beta onboard --agent codex --reviewer-policy allow --reviewer-policy-proposal DIGEST
 ```
 
 Use `decline` to save an explicit refusal; an unanswered proposal stays pending. Existing upload approval
