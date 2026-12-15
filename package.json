@@ -38,7 +38,7 @@
     "ws": "^8.23.1"
   },
   "doomer": {
-    "cliVersion": "2026.12.15.1-beta.1",
-    "cliArchiveSha256": "86dfe7941a221ef4babd80109674345103a3dfaf78db616147c85e3a84655cee"
+    "cliVersion": "2026.12.15.1-beta.2",
+    "cliArchiveSha256": "f6486efadb1ee619564600c59d3f9bd4bafa8dcb070aec97c28c0d5d34e672f7"
   }
 }
