@@ -40,7 +40,7 @@ before switching if you want them stopped.
 npx @doomerlabs/doomer@beta install
 ```
 
-Setup selects Claude Code, Codex, both, or standalone reviews, then:
+Select the agents you want to use or choose `--no-hooks` to install without automatic reviews. Setup then performs these steps.
 
 1. Downloads and verifies the native Go CLI. Go installs the CLI and configures the selected agents.
 2. Replaces `~/.local/bin/doomer` with a link to the Go CLI, backing up an existing
@@ -48,7 +48,7 @@ Setup selects Claude Code, Codex, both, or standalone reviews, then:
 3. Adds the global skill through the official skills CLI, equivalent to
    `npx skills add 'doomerlabs/skills#018f0a4c0059859edcee4bd8e2f722dd03c80321' --skill doomer --global`. Skills.sh counts
    come from that CLI's telemetry; user telemetry settings are respected.
-4. Installs agent hooks, preserving unrelated settings and hooks and backing
+4. Installs hooks for selected agents, preserving unrelated settings and hooks and backing
    up original configuration files.
 5. Offers global source-upload approval separately: “Allow Doomer reviews to
    upload source snapshots to Doomer (https://doomer.ai)?”
@@ -76,7 +76,9 @@ In a terminal, install and onboard display a checkbox picker. Detected agents
 are checked on the first run, and later runs preselect the previous selection.
 Use the arrow keys to move and Space or Enter to switch an agent on or off.
 Press Enter on the Continue row to confirm the listed agents. Turn all agents
-off to install without automatic review hooks.
+off to install without automatic review hooks. A hook-free install can be ready
+even though Quick review is unavailable. Approval to upload source does not
+select an agent or authorize enabling hooks later.
 
 Without a terminal, setup uses the previous selection or detected agents. If
 neither is available, specify an agent or use `--no-hooks`. Setup with hooks

@@ -334,6 +334,9 @@ globalThis.fetch = async (url, options) => {
   const result = JSON.parse((await install(false)).stdout);
   const receipt = JSON.parse(await readFile(state, 'utf8'));
   assert.equal(result.ready, true);
+  assert.deepEqual(receipt.agents, []);
+  assert.equal(result.reviewConfigured, false);
+  assert.match(result.enableAutomaticReviews.instruction, /No agent hooks were selected/);
   assert.equal(receipt.native.source, 'package-pinned');
   assert.equal(receipt.native.version, version);
   assert.equal(receipt.native.path, join(root, '.local', 'bin', `doomer-${version}`));

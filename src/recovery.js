@@ -92,10 +92,10 @@ export function installationGuidance(result, { api, uploadApproved, localNative 
   ].filter(Boolean).join(' ');
   const next = issues.length ? `${issues[0].message} ${issues[0].command ? `Run: ${issues[0].command}. ` : ''}${issues[0].instruction || ''}`.trim()
     : agents.length ? `${trust} Give the agent a small coding task. A completed review verifies activation.`
-    : 'Standalone Quick review is not supported. Configure a coding-agent hook to enable Quick review.';
+    : 'No agent hooks were selected. Standalone Quick review is not supported. Keep this installation hook-free unless the user separately requests an agent.';
   const enableAutomaticReviews = agents.length ? undefined : {
     command: managerCommand('onboard', { api }),
-    instruction: 'Choose Codex, Claude Code, or GitHub Copilot CLI, review upload permission, then review and trust the hooks in your agent.',
+    instruction: 'Optional only. No agent hooks were selected. Upload approval alone does not select an agent. Only if the user requests hooks, choose the requested agent, review upload permission, then review and trust its hooks.',
   };
   const reviewerAuthorization = {
     uploadConsent: uploadApproved ? 'approved' : 'not_approved',

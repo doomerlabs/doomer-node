@@ -44,7 +44,7 @@ export async function selectAgents(options) {
   if (options['no-hooks']) return [];
   if (options.agent !== undefined) {
     const selected = options.agent.split(',').map(agent => agent.trim()).filter(Boolean);
-    if (!selected.length || selected.some(agent => !agents.includes(agent))) throw new Error('Supported agents: claude,codex,copilot,antigravity. Use --no-hooks for standalone reviews.');
+    if (!selected.length || selected.some(agent => !agents.includes(agent))) throw new Error('Supported agents: claude,codex,copilot,antigravity. Use --no-hooks to install without automatic reviews.');
     return [...new Set(selected)];
   }
 

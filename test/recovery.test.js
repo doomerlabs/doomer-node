@@ -126,7 +126,11 @@ test('standalone setup offers opt-in automatic reviews without granting consent 
     assert.doesNotMatch(action.command, /--approve-uploads|--agent|--no-hooks/);
     assert.equal(guidance.activation, 'not_required');
     assert.equal(guidance.reviewConfigured, false);
-    if (uploadApproved) assert.match(guidance.next, /Standalone Quick review is not supported/);
+    assert.match(action.instruction, /Upload approval alone does not select an agent/);
+    if (uploadApproved) {
+      assert.match(guidance.next, /Standalone Quick review is not supported/);
+      assert.match(guidance.next, /Keep this installation hook-free/);
+    }
     for (const format of [formatSetup, formatDoctor]) {
       const text = format({ ...state, ...guidance }, { color: false });
       assert.ok(text.includes('Enable automatic reviews:\n' + action.command));
