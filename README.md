@@ -393,9 +393,12 @@ the entire default policy. Doomer proposes adding its scoped approval to the
 profile’s existing full policy, preserving custom rules. If there is no full
 policy, Doomer can offer a local copy of the cached Codex default after
 verifying its checksum. Accepting that copy stops automatic updates to the
-default policy for that profile. Doomer respects saved declines and managed
-overrides. If the default cannot be verified, follow the guidance for that
-profile. Check the active policy source in Codex using `/debug-config`.
+default policy for that profile. Doomer respects saved declines.
+
+If a managed policy overrides the profile or Doomer cannot verify a required
+default, setup leaves the policy untouched, shows guidance for that profile,
+and reports authorization as unverified. Use `/debug-config` in the affected
+Codex session to check which policy is active.
 
 `doctor --json` reports reviewer authorization as unverified and directs recovery
 through `onboard` without making account-verification network calls. Configured
