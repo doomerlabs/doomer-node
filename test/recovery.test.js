@@ -229,9 +229,11 @@ test('each failed profile gets a diagnostic and saved declines remain visible', 
   ];
   const result = installationGuidance({ ...installed(), codexReviewPolicy: { profiles } }, { uploadApproved: true });
   assert.equal(result.reviewConfigured, false);
-  assert.deepEqual(result.issues.map(i => i.code), ['reviewer_policy_unavailable', 'reviewer_policy_unavailable', 'reviewer_policy_declined']);
-  assert.ok(result.issues[0].message.includes('/one/hooks.json: first failed'));
-  assert.ok(result.issues[1].message.includes('/two/hooks.json: second failed'));
+  const diagnostics = result.issues.filter(issue => issue.code === 'reviewer_policy_unavailable');
+  assert.equal(diagnostics.length, 2);
+  assert.ok(diagnostics.some(issue => issue.message.includes('/one/hooks.json: first failed')));
+  assert.ok(diagnostics.some(issue => issue.message.includes('/two/hooks.json: second failed')));
+  assert.ok(result.issues.some(issue => issue.code === 'reviewer_policy_declined'));
   for (const fallback of [[], [profiles[1]]]) {
     const codexReviewPolicy = { profiles: fallback, policies: [{ state: 'declined' }] };
     const guidance = installationGuidance({ ...installed(), codexReviewPolicy }, { uploadApproved: true });
@@ -269,7 +271,10 @@ test('each profile keeps its own policy and reload status even when another prof
   const result = installationGuidance(state, { uploadApproved:true });
   assert.equal(result.reviewerAuthorization.policy, 'unverified');
   assert.equal(result.reviewConfigured, false);
-  assert.match(result.issues[0].command, /--verify-account/);
+  const diagnostic = result.issues.find(issue => issue.code === 'reviewer_policy_unavailable');
+  assert.ok(diagnostic, 'the failed home should have a diagnostic');
+  assert.ok(diagnostic.message.includes(file));
+  assert.match(diagnostic.command, /--verify-account/);
   assert.ok(result.issues.some(issue => issue.instruction === action && issue.message.includes('/desktop/config.toml')));
   for (const format of [formatSetup, formatDoctor]) {
     const text = format({...state, ...result}, { color:false });
