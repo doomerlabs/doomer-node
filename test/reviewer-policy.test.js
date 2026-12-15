@@ -158,7 +158,10 @@ test('policy diagnostics inspect each existing account profile without accepting
   assert.deepEqual(homes,[join(home,'.codex'),profile]);
   const empty = await inspectReviewerPolicies(process.execPath,{'api-url':'https://doomer.ai/api'},async (_exe,_args,options) =>
     Buffer.from(JSON.stringify({policies:options.env.CODEX_HOME === profile ? [] : [{state:'configured'}]})));
-  assert.equal(empty.error, undefined);
+  assert.match(empty.error, /did not confirm/);
+  assert.ok(empty.error.includes(profile));
+  assert.equal(empty.profiles[0].error, undefined);
+  assert.match(empty.profiles[1].error, /did not confirm/);
   assert.equal(empty.profiles[1].activation, 'unverified');
   assert.equal(empty.policies.length,1);
   assert.equal(result.policies.length,2);
@@ -181,7 +184,7 @@ test('policy diagnostics inspect each existing account profile without accepting
     const configured = await configureReviewerPolicy(process.execPath, { 'api-url':'https://doomer.ai/api', output }, ask, inspect);
     assert.match(transcript, /previously declined/);
     assert.deepEqual(configured.policies, [{ state: 'declined' }]);
-    if (policies?.length === 0) assert.equal(configured.error, undefined);
+    if (policies?.length === 0) assert.match(configured.error, /did not confirm/);
     else assert.match(configured.error, /policy/);
     await assert.rejects(configureReviewerPolicy(process.execPath, {
       'api-url': 'https://doomer.ai/api', 'reviewer-policy': 'allow', 'reviewer-policy-proposal': 'stale',

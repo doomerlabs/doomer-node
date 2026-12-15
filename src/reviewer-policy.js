@@ -18,7 +18,10 @@ export async function inspectReviewerPolicy(executable, options = {}, execute = 
     { timeout: 30000, maxBytes: 1024 * 1024, cwd: options.cwd, ...(options.codexHome ? { env: { ...process.env, CODEX_HOME: options.codexHome } } : {}) })).toString());
   if (!Array.isArray(result?.policies)) throw new Error('Go CLI does not support Codex reviewer policy setup; upgrade the native CLI.');
   if (result.error || !result.policies.every(validReviewerPolicy)) throw new Error(result.error || 'Invalid Codex reviewer policy data.');
-  // An empty scope has no decisions to apply. It does not prove authorization.
+  // Keep processing other homes, but never treat a successful empty response
+  // for a granted service as confirmation of a reviewer policy.
+  if (!result.policies.length) return { policies: [], activation: 'unverified',
+    error: 'The CLI did not confirm a reviewer policy scope for this Codex home.' };
   return { policies: result.policies, activation: 'unverified' };
 }
 

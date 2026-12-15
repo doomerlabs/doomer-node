@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, writeFile, readFile, mkdir, rm, lstat, access, copyFile } from 'node:fs/promises';
+import { mkdtemp, writeFile, readFile, mkdir, rm, lstat, access, copyFile, symlink } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { tmpdir } from 'node:os';
 import { createHash } from 'node:crypto';
@@ -264,6 +264,31 @@ finally:
   assert.equal(await readFile(join(credentials, 'config.json'), 'utf8'), before);
   assert.equal(await readFile(join(root, '.codex', 'config.toml'), 'utf8'), policy);
   assert.equal(requests.filter(req => req.url === '/api/v1/auth/device/code').length, 1);
+
+  // One dotfile-managed profile must not prevent a separate, healthy
+  // profile from receiving a decision bound to its own reviewed proposal.
+  const linked = join(root, '.codex-a-linked');
+  const healthy = join(root, '.codex-b-healthy');
+  const target = join(root, 'shared.toml');
+  await mkdir(linked);
+  await mkdir(healthy);
+  await writeFile(target, baseline);
+  await symlink(target, join(linked, 'config.toml'));
+  await writeFile(join(linked, 'hooks.json'), '{}');
+  await writeFile(join(healthy, 'config.toml'), baseline);
+  const profiles = JSON.parse((await doomer(['update'])).stdout);
+  const policyFor = (result, home) => result.codexReviewPolicy.profiles.find(p => p.file === join(home, 'hooks.json')).policies[0];
+  assert.equal(profiles.reviewConfigured, false);
+  assert.equal(policyFor(profiles, linked).state, 'blocked');
+  const command = policyFor(profiles, healthy).install_command;
+  assert.ok(command.includes('--proposal'));
+  const digest = command[command.indexOf('--proposal') + 1];
+  const applied = JSON.parse((await doomer(['update', '--reviewer-policy', 'allow', '--reviewer-policy-proposal', digest])).stdout);
+  assert.equal(policyFor(applied, healthy).state, 'configured');
+  assert.equal(policyFor(applied, linked).state, 'blocked');
+  assert.equal(applied.reviewConfigured, false);
+  assert.equal(await readFile(target, 'utf8'), baseline);
+  assert.ok((await lstat(join(linked, 'config.toml'))).isSymbolicLink());
 });
 
 test('packed npx install verifies a release archive and activates its versioned Go binary', {
