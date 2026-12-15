@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, writeFile, readFile, mkdir, rm, lstat, access, copyFile } from 'node:fs/promises';
+import { mkdtemp, writeFile, readFile, mkdir, rm, lstat, access, copyFile, symlink } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { tmpdir } from 'node:os';
 import { createHash } from 'node:crypto';
@@ -44,6 +44,10 @@ async function setup(t, legacy) {
   const { root, doomer, state } = f;
   const codex = join(root, '.codex', 'hooks.json');
   const claude = join(root, '.claude', 'settings.json');
+  const account = join(root, 'Library', 'Application Support', 'Codex Accounts', 'profiles', 'account', 'home');
+  const desktop = join(root, 'Library', 'Application Support', 'Doomer Developer', 'desktop', 'window', 'home');
+  await mkdir(account, { recursive: true });
+  await writeFile(join(account, 'config.toml'), '# account settings\n');
   const credentials = join(root, 'fixture-credentials');
   await mkdir(join(root, '.codex'));
   await mkdir(join(root, '.claude'));
@@ -71,6 +75,10 @@ async function setup(t, legacy) {
   assert.match(saved.identities[service], /^doomer_anon_/);
   assert.equal(saved.grants.length, 1);
   assert.ok(await lstat(saved.executable));
+  if (!legacy) {
+    assert.ok(saved.hookFiles.includes(join(account, 'hooks.json')));
+    assert.ok(install.codexReviewPolicy.profiles.some(profile => profile.file === join(account, 'hooks.json')));
+  }
   const codexBefore = await readFile(codex, 'utf8');
   const claudeBefore = await readFile(claude, 'utf8');
   const claudeSettings = JSON.parse(claudeBefore);
@@ -79,19 +87,53 @@ async function setup(t, legacy) {
   assert.ok(claudeSettings.permissions.allow.includes(`Bash(${saved.executable} watch results --control *)`));
   assert.ok(JSON.parse(codexBefore).unrelated);
 
+  // A second desktop profile appears after the initial installation.
+  await mkdir(desktop, { recursive:true });
+  await writeFile(join(desktop, 'config.toml'), '# desktop settings\n');
   const update = JSON.parse((await doomer(['update'])).stdout);
   assert.equal(update.ready, true);
   const rawUpdated = await readFile(state, 'utf8');
   const updated = JSON.parse(rawUpdated);
   assert.equal(updated.installer, 'go');
+  for (const home of [account, desktop]) {
+    const file = join(home, 'hooks.json');
+    assert.ok(updated.hookFiles.includes(file));
+    assert.ok(update.codexReload.profiles.some(profile => profile.file === file));
+    assert.ok(update.codexReviewPolicy.profiles.some(profile => profile.file === file));
+    const handlers = JSON.parse(await readFile(file)).hooks.Stop.flatMap(group => group.hooks);
+    assert.equal(handlers.filter(handler => handler.command.includes('--agent=codex')).length, 1);
+  }
   assert.equal(updated.executable, saved.executable);
   assert.equal(updated.credentialDirs[service], credentials);
   assert.deepEqual(updated.identities, saved.identities);
   assert.deepEqual(updated.grants, saved.grants);
   const grantBytes = raw => raw.match(/"grants":\s*(\[[\s\S]*?\])/)[1];
   assert.equal(grantBytes(rawUpdated), grantBytes(raw));
-  assert.equal(await readFile(codex, 'utf8'), codexBefore);
-  assert.equal(await readFile(claude, 'utf8'), claudeBefore);
+  const codexAfter = await readFile(codex, 'utf8');
+  if (legacy && !JSON.parse(codexBefore).hooks.PreToolUse) {
+    // Older versions predate edit registration. Only this event may be added.
+    const upgraded = JSON.parse(codexAfter);
+    const handlers = upgraded.hooks.PreToolUse.flatMap(group => group.hooks);
+    assert.equal(handlers.length, 1);
+    assert.equal(handlers[0].command, upgraded.hooks.UserPromptSubmit[0].hooks[0].command);
+    delete upgraded.hooks.PreToolUse;
+    assert.deepEqual(upgraded, JSON.parse(codexBefore));
+  } else {
+    assert.equal(codexAfter, codexBefore);
+  }
+  const claudeAfter = await readFile(claude, 'utf8');
+  if (legacy && !JSON.parse(claudeBefore).hooks.PermissionDenied) {
+    const upgraded = JSON.parse(claudeAfter);
+    assert.equal(upgraded.hooks.PermissionDenied.length, 1);
+    const [group] = upgraded.hooks.PermissionDenied;
+    assert.equal(group.matcher, 'Bash');
+    assert.equal(group.hooks.length, 1);
+    assert.equal(group.hooks[0].command, upgraded.hooks.UserPromptSubmit[0].hooks[0].command);
+    delete upgraded.hooks.PermissionDenied;
+    assert.deepEqual(upgraded, JSON.parse(claudeBefore));
+  } else {
+    assert.equal(claudeAfter, claudeBefore);
+  }
   if (legacy) assert.notEqual(updated.native.sha256, saved.native.sha256);
   const diagnosis = JSON.parse((await exec(updated.executable, ['watch', 'diagnose', '--manager-home', resolve(state, '..'), '--agent', 'codex'], { cwd: root, env: { PATH: process.env.PATH, HOME: root } })).stdout);
   assert.equal(diagnosis.upload_approved, true);
@@ -105,6 +147,9 @@ async function setup(t, legacy) {
   assert.deepEqual(JSON.parse(await readFile(state, 'utf8')).grants, []);
   const removed = JSON.parse((await doomer(['uninstall'])).stdout);
   assert.equal(removed.removedData, true);
+  for (const home of [account, desktop]) assert.ok(removed.removedHooks.includes(join(home, 'hooks.json')));
+  assert.equal(await readFile(join(account,'config.toml'),'utf8'), '# account settings\n');
+  assert.equal(await readFile(join(desktop,'config.toml'),'utf8'), '# desktop settings\n');
   await assert.rejects(access(state), { code: 'ENOENT' });
   assert.equal(JSON.parse(await readFile(codex, 'utf8')).unrelated, true);
   assert.deepEqual(JSON.parse(await readFile(claude, 'utf8')).permissions.allow, ['Read']);
@@ -151,6 +196,12 @@ test('interactive npx flow respects cancel and confirms service-scoped browser c
   const credentials = join(root, 'browser-credentials');
   const mockBin = join(root, 'mock-bin');
   await mkdir(mockBin);
+  // Exercise the current full-policy path independent of the machine's CLI.
+  env.PATH = `${mockBin}:${env.PATH}`;
+  await writeFile(join(mockBin,'codex'), '#!/bin/sh\necho "codex-cli 0.177.3"\n', { mode: 0o755 });
+  await mkdir(join(root,'.codex'));
+  const baseline = '[auto_review]\npolicy = "Retain the fixture’s existing review restrictions."\n';
+  await writeFile(join(root,'.codex','config.toml'), baseline);
   await writeFile(join(mockBin, process.platform === 'darwin' ? 'open' : 'xdg-open'), '#!/bin/sh\nexit 0\n', { mode: 0o755 });
   await writeFile(join(root, '.doomer.env'), `DOOMER_API_URL=${origin}/api\nDOOMER_CONFIG_DIR=${credentials}\n`);
   const doomerTTY = (responses, agentArgs = ['--agent', 'codex']) => exec('python3', ['-c', String.raw`
@@ -186,7 +237,7 @@ finally:
     os.close(master)
 `, JSON.stringify(responses), 'npx', '--yes', `--package=${archive}`, '--', 'doomer',
   'install', ...agentArgs, '--skill-source', resolve(skills), '--json'], {
-    env: { ...env, PATH: `${mockBin}:${env.PATH}` }, cwd: root, timeout: 65000,
+    env, cwd: root, timeout: 65000,
   });
 
   const cancelled = await doomerTTY([['No, exit setup', '\x1b[B\r']]);
@@ -205,12 +256,39 @@ finally:
   const before = await readFile(join(credentials, 'config.json'), 'utf8');
   const policy = await readFile(join(root, '.codex', 'config.toml'), 'utf8');
   assert.match(policy, /Doomer repository review authorization/);
+  assert.match(policy, /watch hypotheses/);
+  assert.match(policy, /Retain the fixture’s existing review restrictions/);
   const updated = JSON.parse((await doomer(['update'])).stdout);
   assert.equal(updated.uploadApproved, true);
   assert.equal(updated.reviewerAuthorization.policy, 'installed');
   assert.equal(await readFile(join(credentials, 'config.json'), 'utf8'), before);
   assert.equal(await readFile(join(root, '.codex', 'config.toml'), 'utf8'), policy);
   assert.equal(requests.filter(req => req.url === '/api/v1/auth/device/code').length, 1);
+
+  // One dotfile-managed profile must not prevent a separate, healthy
+  // profile from receiving a decision bound to its own reviewed proposal.
+  const linked = join(root, '.codex-a-linked');
+  const healthy = join(root, '.codex-b-healthy');
+  const target = join(root, 'shared.toml');
+  await mkdir(linked);
+  await mkdir(healthy);
+  await writeFile(target, baseline);
+  await symlink(target, join(linked, 'config.toml'));
+  await writeFile(join(linked, 'hooks.json'), '{}');
+  await writeFile(join(healthy, 'config.toml'), baseline);
+  const profiles = JSON.parse((await doomer(['update'])).stdout);
+  const policyFor = (result, home) => result.codexReviewPolicy.profiles.find(p => p.file === join(home, 'hooks.json')).policies[0];
+  assert.equal(profiles.reviewConfigured, false);
+  assert.equal(policyFor(profiles, linked).state, 'blocked');
+  const command = policyFor(profiles, healthy).install_command;
+  assert.ok(command.includes('--proposal'));
+  const digest = command[command.indexOf('--proposal') + 1];
+  const applied = JSON.parse((await doomer(['update', '--reviewer-policy', 'allow', '--reviewer-policy-proposal', digest])).stdout);
+  assert.equal(policyFor(applied, healthy).state, 'configured');
+  assert.equal(policyFor(applied, linked).state, 'blocked');
+  assert.equal(applied.reviewConfigured, false);
+  assert.equal(await readFile(target, 'utf8'), baseline);
+  assert.ok((await lstat(join(linked, 'config.toml'))).isSymbolicLink());
 });
 
 test('packed npx install verifies a release archive and activates its versioned Go binary', {
@@ -256,6 +334,9 @@ globalThis.fetch = async (url, options) => {
   const result = JSON.parse((await install(false)).stdout);
   const receipt = JSON.parse(await readFile(state, 'utf8'));
   assert.equal(result.ready, true);
+  assert.deepEqual(receipt.agents, []);
+  assert.equal(result.reviewConfigured, false);
+  assert.match(result.enableAutomaticReviews.instruction, /No agent hooks were selected/);
   assert.equal(receipt.native.source, 'package-pinned');
   assert.equal(receipt.native.version, version);
   assert.equal(receipt.native.path, join(root, '.local', 'bin', `doomer-${version}`));

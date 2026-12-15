@@ -40,7 +40,7 @@ before switching if you want them stopped.
 npx @doomerlabs/doomer@beta install
 ```
 
-Setup selects Claude Code, Codex, both, or standalone reviews, then:
+Select the agents you want to use or choose `--no-hooks` to install without automatic reviews. Setup then performs these steps.
 
 1. Downloads and verifies the native Go CLI. Go installs the CLI and configures the selected agents.
 2. Replaces `~/.local/bin/doomer` with a link to the Go CLI, backing up an existing
@@ -48,7 +48,7 @@ Setup selects Claude Code, Codex, both, or standalone reviews, then:
 3. Adds the global skill through the official skills CLI, equivalent to
    `npx skills add 'doomerlabs/skills#018f0a4c0059859edcee4bd8e2f722dd03c80321' --skill doomer --global`. Skills.sh counts
    come from that CLI's telemetry; user telemetry settings are respected.
-4. Installs agent hooks, preserving unrelated settings and hooks and backing
+4. Installs hooks for selected agents, preserving unrelated settings and hooks and backing
    up original configuration files.
 5. Offers global source-upload approval separately: “Allow Doomer reviews to
    upload source snapshots to Doomer (https://doomer.ai)?”
@@ -76,7 +76,9 @@ In a terminal, install and onboard display a checkbox picker. Detected agents
 are checked on the first run, and later runs preselect the previous selection.
 Use the arrow keys to move and Space or Enter to switch an agent on or off.
 Press Enter on the Continue row to confirm the listed agents. Turn all agents
-off to install without automatic review hooks.
+off to install without automatic review hooks. A hook-free install can be ready
+even though Quick review is unavailable. Approval to upload source does not
+select an agent or authorize enabling hooks later.
 
 Without a terminal, setup uses the previous selection or detected agents. If
 neither is available, specify an agent or use `--no-hooks`. Setup with hooks
@@ -177,12 +179,19 @@ The Go hook reads saved upload approvals. It uses `DOOMER_API_URL` and
 `DOOMER_TOKEN` from the agent environment when set, and reads the account
 credentials from the service-specific configuration directory saved during onboarding:
 
-- `UserPromptSubmit` starts `doomer watch` for that agent session and turn.
-  The hook controls its lifetime; watch discovers repositories recursively.
+- `UserPromptSubmit` starts a watcher for the agent session and turn.
+  For Codex Quick, the starting scope is the current checkout or plain directory.
+  `PreToolUse` registers additional approved checkouts, including nested Git
+  worktrees, when it recognizes an edit target. An indirect script with hidden
+  targets needs the hook's explicit registration step before it writes.
+  Concurrent edits in the same checkout can still enter the same review.
 - The watcher keeps snapshots, pending requests, and results in memory. It does
   not create runtime JSON, PID files, lock directories, or disk upload caches.
-- `Stop` drains the final changes, returns the results, and exits that watcher.
-  Codex `Interrupt` and Claude `SessionEnd` also stop their watches.
+- Codex starts Quick with the pre-answer `watch results` call. A permission
+  denial ends review handling for that turn. The agent continues the task and
+  reports incomplete coverage once. `Stop` ends Quick without reopening the
+  answer to collect another assessment. Codex `Interrupt` and Claude
+  `SessionEnd` also stop their watches.
 - Linux watchers use abstract Unix sockets with no filesystem entry. macOS uses
   temporary socket endpoints that are removed when the watcher exits.
 
@@ -202,25 +211,25 @@ workspace trust prompt. The existing Doomer manager can reuse its saved upload
 approval for the same service. `update` and `install-hooks --agent copilot`
 repair the recorded hook locations, including checkout-only installations.
 
-Clean trees with no diff do not submit reviews. Hooks never invent
-approval or modify native trust. Review/trust the definitions through the agent's
-native controls. Setup prints the exact hook file path and asks the running
-local Codex server to reload it without restarting the session. This uses the
-existing Unix control socket and an empty `config/batchWrite` request with
-`reloadUserConfig: true`; it does not change settings or trust decisions.
-`refresh-hooks` runs the same operation on demand. If no compatible local server
-is reachable, the CLI explicitly reports that a restart is needed.
-`DOOMER_CODEX_SOCKET` can specify a non-default local control socket.
-Cross-repository tool edits are not
-tracked automatically in this initial version; review each edited repository
-manually. Missing approval, timeouts, and failures must be reported as incomplete
-reviews; hook failure does not prevent the host from continuing. A ready result
-is delivered once per captured tree; the CLI does not certify that the agent
-addressed every finding.
+Clean trees with no diff do not submit reviews. Review changed hooks and
+manage trust in the agent's native controls. Setup prints each Codex hook path
+and asks the corresponding local server to reload through its Unix control
+socket. The request uses `config/batchWrite` with empty edits and
+`reloadUserConfig: true`. It leaves settings and trust decisions unchanged.
+`refresh-hooks` repeats the request for profiles with installed Doomer hooks.
+It skips unrelated profiles and reports when there is nothing to reload.
+The CLI identifies each
+profile that still needs a session restart. `DOOMER_CODEX_SOCKET` overrides
+the control socket for the invoking profile only.
+
+Missing approval, timeouts, and failures mean review coverage is incomplete.
+A ready review does not certify that the agent addressed every finding.
 
 `doctor` inspects the actual skill, executable, and hooks. It reports saved
 configuration separately from unverified native activation. `install-hooks`
-repairs this Node CLI's hooks. `update` uses the Go release selected by the running npm package, then Go refreshes
+repairs this Node CLI's hooks. When adding Claude to a hook-free installation,
+run `update` afterward to install its agent-specific skill without granting uploads.
+`update` uses the Go release selected by the running npm package, then Go refreshes
 the skill through the upstream skills CLI and repairs configured hooks as needed.
 `revoke` removes saved upload permission for the configured service, not hosted
 reviews. Legacy repository-specific approvals retain their original scope;
@@ -250,8 +259,8 @@ credentials (for example, a separate `DOOMER_CONFIG_DIR`) are preserved; uninsta
 does not revoke account sessions on the server. It does not remove hosted reviews,
 the old `doomer-review` skill, unrelated agent settings, or recovery backups.
 If you replaced the global command yourself, uninstall reports and preserves
-that replacement. Uninstall reloads removed hooks in a reachable local Codex
-server and reports when a restart is required instead.
+that replacement. Uninstall asks each affected local Codex server to reload
+and identifies profiles that need a restart.
 
 Installed binaries, saved approvals, credentials, and manager versions live in
 `${XDG_DATA_HOME:-~/.local/share}/doomer-node`. `DOOMER_HOME` changes this root;
@@ -305,10 +314,10 @@ positions so Codex trust keys do not alternate. Uninstalling development keeps
 the shared skill used by production. Uninstalling production also preserves
 the shared skill while a development installation remains.
 
-Both profiles use fixed hook commands and watch the working directory supplied by
-the agent. Open a common parent directory to watch multiple repositories beneath
-it. There is no saved global workspace root. To add another repository to an
-active request, use the control key supplied by that request's hook:
+Both profiles use fixed hook commands and start from the working directory
+supplied by the agent. Codex registers additional checkouts when it recognizes
+an edit target. To register one before an indirect edit, use the executable
+and control key supplied by that request's hook.
 
 ```sh
 doomer watch add /absolute/path/to/another-repo --control CONTROL_KEY
@@ -354,10 +363,12 @@ To test the beta installer with the matching Go CLI beta:
 npx @doomerlabs/doomer@beta install
 ```
 
-The npm installer version and Go CLI version are independent. This beta
-installer pins Go CLI `2026.11.16.1-beta.1` by default, so no CLI version flag is
-needed. Reinstalling or updating this package retains its tested Go CLI version.
-Explicit local development binaries continue to override the published default.
+The npm installer version and Go CLI version are independent. See
+`doomer.cliVersion` in `package.json` for the pinned Go release. Multi-profile
+setup and Codex Quick behavior require a matching CLI. Test the packed manager
+with the candidate binary before pinning the release. If an older CLI installs
+only some profiles, Doctor lists the missing hook paths. Explicit local
+development binaries continue to override the published default.
 
 ### Codex reviewer authorization
 
@@ -372,8 +383,17 @@ proposal, then rerun the following command using its exact digest:
 npx @doomerlabs/doomer@beta onboard --agent codex --reviewer-policy allow --reviewer-policy-proposal DIGEST
 ```
 
-Use `decline` to save an explicit refusal; an unanswered proposal stays pending. Existing upload approval
-is reused during recovery. Unrelated policies and settings are preserved.
+A digest applies to one reviewed proposal in one Codex home. Use `decline` to
+save a refusal. Other proposals stay pending. Upload consent and existing
+settings are preserved.
+
+The Go installer checks the Codex CLI version it finds on `PATH`. For
+supported Codex 0.169 through 0.177 releases, `auto_review.policy` replaces
+the entire default policy. Doomer can propose a scoped change only if that
+profile already has a full policy. With a missing baseline or a managed
+override, follow the reported guidance for that profile. Doomer preserves
+the defaults and leaves the authorization unverified. Check the active
+profile and policy source in the affected Codex session using `/debug-config`.
 
 `doctor --json` reports reviewer authorization as unverified and directs recovery
 through `onboard` without making account-verification network calls. Configured
@@ -389,8 +409,12 @@ noninteractive output includes the proposal and its digest. After reviewing it,
 use `update --reviewer-policy allow --reviewer-policy-proposal DIGEST` (or
 `decline`). Existing declines are preserved.
 
-Review upload consent includes source snapshots, task context, and finding
-statuses, agreement flags, explanations, and supporting evidence. JSON diagnostics
+Review upload consent includes source snapshots, task context, Quick
+assessments, finding statuses, agreement flags, explanations, and supporting
+evidence. With saved upload consent, Codex Quick sends task context and the
+latest diff for triage before requesting the agent's assessment. A denial of
+that assessment cannot undo earlier transfers. Full-tree preparation waits
+for the assessment to be accepted. JSON diagnostics
 report `reviewerAuthorization.uploadConsent`, `reviewerAuthorization.policy`, and
 `reviewerAuthorization.activation` separately. Policy installation is not proof
 that a running Codex session loaded it: reload or restart as instructed, then
@@ -419,10 +443,27 @@ retaining `$defaults` and existing rules. Managed hard-deny rules still apply.
 
 ### Codex account profiles and repair
 
-Install, onboard, update, and install-hooks refresh the current Codex home and
-existing Doomer hook installations under macOS Codex Accounts profiles. Empty
-account profiles are not automatically enrolled. Existing unrelated hooks,
-permissions, disabled-hook settings, and native trust are preserved.
+When Codex is selected, `install`, `onboard`, `update`, and `install-hooks`
+configure the invoking `CODEX_HOME` (default `~/.codex`) and initialized
+Codex homes on the same machine. For a remote workspace, run setup on the
+host that runs the agent. The local desktop's Hooks panel can show a
+different profile from the remote agent.
+
+- Discovery checks `~/.codex`, `~/.codex-*`, and `~/.codex_*`. A previous
+  custom home stays in scope while it retains this manager's Codex hook.
+- It also checks `Codex Accounts/profiles/*/home`,
+  `Codex Accounts/original-runtime`, and `Doomer Developer/desktop/*/home`
+  under `~/Library/Application Support`, `~/.config`, and absolute
+  `XDG_CONFIG_HOME` or `APPDATA` paths.
+- A settings file, hooks file, or sessions directory identifies an initialized
+  profile. The default and account-managed homes can also be identified by
+  `auth.json` without reading credentials. Empty directories and automatically
+  discovered home symlinks are skipped. Named profiles inside one TOML file
+  share the same home.
+- Development installs keep to the invoking home and previously owned
+  development profiles. Production skips secondary profiles owned exclusively
+  by development. Setup preserves unrelated hooks, disabled settings and
+  native trust. Each profile's reviewer authorization is a separate decision.
 
 `npx @doomerlabs/doomer@beta doctor --json` reports each discovered profile.
 Add `--verify-account` to inspect its current reviewer policy without applying policy decisions. Policy

@@ -9,7 +9,7 @@ import { doctorService } from './doctor-service.js';
 import { withNativeSetup, validateCLIVersion } from './native.js';
 import { inspectReviewerPolicies } from './reviewer-policy.js';
 import { SKILL_SOURCE } from './skill-source.js';
-import { reloadCodexHooks } from './codex.js';
+import { reloadCodexProfiles } from './codex.js';
 import { inspectNativeInstallation, inspectRuntimeDiagnostics } from './doctor.js';
 import { installationGuidance, managerCommand, setupStep } from './recovery.js';
 
@@ -44,7 +44,7 @@ export async function selectAgents(options) {
   if (options['no-hooks']) return [];
   if (options.agent !== undefined) {
     const selected = options.agent.split(',').map(agent => agent.trim()).filter(Boolean);
-    if (!selected.length || selected.some(agent => !agents.includes(agent))) throw new Error('Supported agents: claude,codex,copilot,antigravity. Use --no-hooks for standalone reviews.');
+    if (!selected.length || selected.some(agent => !agents.includes(agent))) throw new Error('Supported agents: claude,codex,copilot,antigravity. Use --no-hooks to install without automatic reviews.');
     return [...new Set(selected)];
   }
 
@@ -126,7 +126,18 @@ export async function setup(options, mode) {
   if (outcome.status !== 'configured') throw new Error('Go installer did not report completion.');
   await rm(failureFile, { force: true }).catch(() => {});
   const result = await doctor({ apiURL: options['api-url'] });
-  if (outcome.agents.includes('codex')) result.codexReload = await reloadCodexHooks();
+  if (outcome.agents.includes('codex')) {
+    // Read the installed handlers directly even if Doctor has no profile
+    // list for this setup. Never refresh an unrelated desktop session.
+    result.codexReload = await reloadCodexProfiles();
+    if (result.codexReload.skipped) {
+      result.ready = false;
+      result.reviewConfigured = false;
+      const instruction = 'Check the Codex home and run install-hooks --agent codex to repair the installation.';
+      if (!result.issues.length) result.next = result.codexReload.reason + ' ' + instruction;
+      result.issues.push({ code: 'codex_hooks_missing', message: result.codexReload.reason, instruction });
+    }
+  }
   return { ...result, agents: outcome.agents, version: metadata.version };
 }
 

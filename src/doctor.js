@@ -2,6 +2,7 @@ import { access, realpath, stat } from 'node:fs/promises';
 import { constants } from 'node:fs';
 import { supportsWatch } from './native.js';
 import { agentLabels } from './hooks.js';
+import { validReviewerPolicy } from './reviewer-policy.js';
 import { delimiter, dirname, join, basename } from 'node:path';
 import { metadata, nativePath, developmentInstall, run } from './system.js';
 
@@ -62,6 +63,28 @@ export async function inspectRuntimeDiagnostics(state, inspection, repo) {
   return { status: 'unavailable', code: 'native_diagnostics_unavailable', message: 'The installed Doomer binary did not return local review diagnostics. Use the setup findings below, or check the affected session manually.' };
 }
 
+function profileLines(hook, result) {
+  const codex = hook?.agent === 'codex';
+  const byFile = profiles => new Map(codex && Array.isArray(profiles) ? profiles.filter(p => p?.file).map(p => [p.file, p]) : []);
+  const policies = byFile(result.codexReviewPolicy?.profiles);
+  const reloads = byFile(result.codexReload?.profiles);
+  return (hook?.profiles || []).map(profile => {
+    const policy = policies.get(profile.file);
+    const reload = reloads.get(profile.file);
+    const status = profile.error || (profile.enabled === false
+      ? (profile.configured ? 'disabled' : 'disabled; hooks need repair')
+      : profile.configured ? 'configured; activation unverified' : 'hooks need repair');
+    const details = [status];
+    if (policy) {
+      const states = !policy.error && Array.isArray(policy.policies) && policy.policies.length && policy.policies.every(validReviewerPolicy)
+        ? policy.policies.map(p => p.state).join(', ') : 'unverified';
+      details.push(`review policy ${states}`);
+    }
+    if (reload) details.push(reload.reloaded ? 'reloaded' : 'restart required');
+    return `${profile.file}: ${details.join(' · ')}`;
+  });
+}
+
 export function formatDoctor(result, { color = process.stdout.isTTY && !('NO_COLOR' in process.env) && process.env.TERM !== 'dumb' } = {}) {
   const paint = (text, code) => color ? `\u001b[${code}m${text}\u001b[0m` : text;
   const rows = [paint(developmentInstall() ? 'Doomer development installation' : 'Doomer installation', '1'), ''];
@@ -86,7 +109,7 @@ export function formatDoctor(result, { color = process.stdout.isTTY && !('NO_COL
   for (const hook of result.hooks) {
     const configured = hook.configured && hook.enabled;
     const name = agentLabels[hook.agent] || hook.agent;
-    for (const profile of hook.profiles || []) rows.push(`                 ${profile.file}: ${profile.error || (profile.enabled === false ? (profile.configured ? 'disabled' : 'disabled; hooks need repair') : profile.configured ? 'configured; activation unverified' : 'hooks need repair')}`);
+    rows.push(...profileLines(hook, result).map(line => '                 ' + line));
     row(name, configured ? 'Hooks configured; activation unverified' : hook.error || (hook.enabled === false ? 'Hooks disabled' : 'Hooks need repair'), configured ? 'ok' : 'error');
   }
   if (result.hooks.some(h => h.agent === 'claude')) row('Claude review', result.claudeReviewPermission || 'unverified', result.claudeReviewPermission === 'allow' ? 'ok' : 'warning');
@@ -98,7 +121,7 @@ export function formatDoctor(result, { color = process.stdout.isTTY && !('NO_COL
   if (result.automaticReviews === false) row('Watch', 'Current watch command unavailable', 'error');
   if (result.reviewerAuthorization) {
     const auth = result.reviewerAuthorization;
-    row('Consent', auth.uploadConsent === 'approved' ? 'Snapshots, task context, finding decisions and explanations approved' : auth.uploadConsent === 'unverified' ? 'Unverified' : 'Not approved', auth.uploadConsent === 'approved' ? 'ok' : 'warning');
+    row('Consent', auth.uploadConsent === 'approved' ? 'Snapshots, task context, Quick assessments, finding decisions and explanations approved' : auth.uploadConsent === 'unverified' ? 'Unverified' : 'Not approved', auth.uploadConsent === 'approved' ? 'ok' : 'warning');
     if (auth.policy !== 'not_required') row('Review policy', `${auth.policy}; activation ${auth.activation}`, auth.policy === 'installed' ? 'ok' : 'warning');
   }
   if (result.installFailure) row('Last setup', `Failed during ${result.installFailure.stage} (${result.installFailure.at})`, 'warning');
@@ -126,6 +149,7 @@ export function formatSetup(result) {
   const labels = result.agents.map(agent => agentLabels[agent] || agent);
   const names = labels.join(' and ');
   const lines = [result.ready ? `Doomer is set up${names ? ` for ${names}` : ' without automatic review hooks'}.` : 'Doomer setup needs attention.'];
+  if (result.agents.includes('codex')) lines.push(...profileLines(result.hooks.find(h => h.agent === 'codex'), result));
   const pathIssue = result.issues.find(issue => issue.code === 'command_not_on_path');
   const setupIssues = result.issues.filter(issue => issue !== pathIssue);
   const copilot = result.agents.includes('copilot');

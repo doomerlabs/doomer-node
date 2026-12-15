@@ -5,7 +5,7 @@ import { installHooks } from './hooks.js';
 import { installNative, upgradeNative } from './native.js';
 import { doctorService } from './doctor-service.js';
 import { uninstall } from './uninstall.js';
-import { reloadCodexHooks, reloadMessage } from './codex.js';
+import { reloadCodexProfiles, reloadMessage } from './codex.js';
 import { formatDoctor, formatSetup, sessionTestPrompt } from './doctor.js';
 import { doctorBrowserEndpoint, sendDoctorBrowserResult } from './doctor-browser.js';
 
@@ -16,7 +16,7 @@ Usage: npx @doomerlabs/doomer <command>
   install                      Install CLI + skill and onboard selected agents
   onboard                      Complete setup after installing the skill directly
   install-hooks                Install or repair agent hooks
-  refresh-hooks                Reload hooks in a running local Codex server
+  refresh-hooks                Reload hooks in local Codex profiles
   doctor                       Diagnose setup and recent reviews (--fix repairs configured hooks)
   upgrade                      Update only the native CLI (--check to inspect)
   update                       Update CLI + skill and repair configured hooks
@@ -135,7 +135,7 @@ export async function main(args) {
       const hooks = [];
       for (const agent of selected) hooks.push(await installHooks(agent, native.executable));
       await changeState(s => { s.agents = [...new Set([...s.agents, ...selected])]; });
-      const codexReload = selected.includes('codex') ? await reloadCodexHooks() : undefined;
+      const codexReload = selected.includes('codex') ? await reloadCodexProfiles(hooks.find(h => h.agent === 'codex').profiles.map(p => p.file)) : undefined;
       if (options.json) {
         console.log(JSON.stringify({ status: 'configured', agents: selected, installed: true, hooks, codexReload }));
         return 0;
@@ -148,9 +148,9 @@ export async function main(args) {
       return 0;
     }
     case 'refresh-hooks': {
-      const result=await reloadCodexHooks();
+      const result=await reloadCodexProfiles();
       console.log(options.json ? JSON.stringify(result,null,2) : reloadMessage(result));
-      return result.reloaded ? 0 : 1;
+      return result.reloaded || result.skipped ? 0 : 1;
     }
     case 'upgrade': {
       const result = await upgradeNative({ check: options.check });

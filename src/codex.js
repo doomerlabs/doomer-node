@@ -1,15 +1,15 @@
 import { stat } from 'node:fs/promises';
 import { createConnection } from 'node:net';
-import { homedir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
+import { codexHome, codexHookFiles } from './codex-profiles.js';
 import WebSocket from 'ws';
 import { metadata } from './system.js';
 
 // Existing sessions keep a config snapshot. Empty edits plus reloadUserConfig
 // refresh that snapshot without changing the config file or trusting hooks.
-export async function reloadCodexHooks({ socketPath, timeout = 5000 } = {}) {
-  const home = process.env.CODEX_HOME || join(homedir(), '.codex');
-  const path = socketPath || process.env.DOOMER_CODEX_SOCKET || join(home, 'app-server-control', 'app-server-control.sock');
+export async function reloadCodexHooks({ home = codexHome(), socketPath, timeout = 5000 } = {}) {
+  const override = home === codexHome() && process.env.DOOMER_CODEX_SOCKET;
+  const path = socketPath || override || join(home, 'app-server-control', 'app-server-control.sock');
   try {
     if (!(await stat(path)).isSocket()) throw new Error('Codex control path is not a socket.');
   } catch (error) {
@@ -50,7 +50,30 @@ export async function reloadCodexHooks({ socketPath, timeout = 5000 } = {}) {
   });
 }
 
+// Each desktop profile has its own app server. A single successful reload
+// says nothing about the other profiles or the user's hook trust decisions.
+export async function reloadCodexProfiles(files) {
+  // Discovery is also used by refresh-hooks. Only installations on disk
+  // should be contacted. Uninstall passes its exact list after removal.
+  if (!files?.length) files = await codexHookFiles({ ownedOnly: true });
+  if (!files.length) return {
+    profiles: [], reloaded: false, restartRequired: false, skipped: true,
+    reason: 'No Codex profiles have Doomer hooks to reload.',
+  };
+  const profiles = await Promise.all(files.map(async file => ({
+    file, ...await reloadCodexHooks({ home: dirname(file) }),
+  })));
+  const failed = profiles.filter(profile => !profile.reloaded);
+  return {
+    profiles,
+    reloaded: !failed.length,
+    restartRequired: Boolean(failed.length),
+    ...(failed.length ? { reason: failed.map(p => `${p.file} (${p.reason})`).join(', ') } : { trust: 'user_managed' }),
+  };
+}
+
 export function reloadMessage(result) {
+  if (result.skipped) return result.reason;
   return result.reloaded
     ? 'Codex hooks reloaded without restarting. Open /hooks to review and trust new or changed hooks.'
     : `Codex hooks need a session restart: ${result.reason}`;

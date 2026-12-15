@@ -1,5 +1,6 @@
 import { developmentInstall, paths, metadata } from './system.js';
 import { agentLabels } from './hooks.js';
+import { validReviewerPolicy } from './reviewer-policy.js';
 
 export const shellQuote = value => /^[a-zA-Z0-9_./:@,=-]+$/.test(value) ? value : `'${value.replaceAll("'", "'\\''")}'`;
 
@@ -10,6 +11,32 @@ export function managerCommand(command, { agents = [], api, cliVersion, channel 
   if (cliVersion) args.push('--cli-version', cliVersion);
   if (api) args.push('--api-url', api);
   return `${developmentInstall() ? 'DOOMER_DEV_INSTALL=1 ' : ''}${args.map(shellQuote).join(' ')}`;
+}
+
+function reviewerPolicyEvidence(report) {
+  const errors = [];
+  const policies = [];
+  const unknown = 'The CLI did not confirm a reviewer policy scope for this Codex home.';
+  const profiles = Array.isArray(report.profiles) ? report.profiles : [];
+  if (report.profiles !== undefined && !Array.isArray(report.profiles)) errors.push('Invalid Codex profile list.');
+  for (const profile of profiles) {
+    const entries = Array.isArray(profile?.policies) ? profile.policies : [];
+    if (profile?.error || !entries.length || !entries.every(validReviewerPolicy)) {
+      errors.push([profile?.file, profile?.error || unknown].filter(Boolean).join(': '));
+      // A failed inspection cannot prove authorization or a missing decision.
+      policies.push(...entries.filter(p => p?.state === 'declined'));
+    } else policies.push(...entries);
+  }
+  if (!errors.length && report.error) errors.push(report.error);
+  if (!policies.length) {
+    const legacy = Array.isArray(report.policies) ? report.policies : [];
+    if (!errors.length && (!legacy.length || !legacy.every(validReviewerPolicy))) errors.push(unknown);
+    // Legacy callers may only provide a flat policy list. A failed flat
+    // inspection has no verified scope, so only carry over saved declines.
+    const failed = report.error && !profiles.length;
+    policies.push(...legacy.filter(p => failed ? p?.state === 'declined' : validReviewerPolicy(p)));
+  }
+  return { policies, errors };
 }
 
 // Configuration, upload consent and native hook trust are separate decisions.
@@ -36,16 +63,21 @@ export function installationGuidance(result, { api, uploadApproved, localNative 
     else if (!hook.configured) add('hooks_missing', `${hook.agent} hooks need repair in ${(hook.profiles || [hook]).filter(p => !p.configured).map(p => p.file).join(', ')}.`, managerCommand('install-hooks', { agents: [hook.agent] }));
     else if (!hook.enabled) add('hooks_disabled', `${hook.agent} hooks are disabled in agent settings.`, null, `Enable hooks in ${hook.agent}, then review and trust Doomer in /hooks.`);
   }
-  const policyInspectionError = result.codexReviewPolicy?.error;
-  const policies = policyInspectionError ? [] : result.codexReviewPolicy?.policies || [];
+  // Offline Doctor intentionally skips account inspection. An absent report
+  // leaves policy unverified without diagnosing a broken installation.
+  const { policies, errors } = agents.includes('codex') && result.codexReviewPolicy
+    ? reviewerPolicyEvidence(result.codexReviewPolicy) : { policies: [], errors: [] };
   const policyStates = policies.map(policy => policy.state);
   const policyNeedsDecision = policyStates.some(state => !['configured', 'declined', 'blocked'].includes(state));
-  if (policyInspectionError) add('reviewer_policy_unavailable', `Reviewer policy inspection could not complete: ${policyInspectionError}`, managerCommand('doctor', { api }), 'Authorization is unknown, not missing. Retry this read-only diagnostic with access to the configured service and credential files; request normal sandbox permission if required. Do not reinstall or change permissions based on this inspection failure.');
-  else if (policyStates.includes('declined')) {
+  for (const error of errors) add('reviewer_policy_unavailable', `Reviewer policy inspection could not complete: ${error}`, managerCommand('doctor', { api }) + ' --verify-account', 'Authorization is unknown, not missing. Retry this read-only diagnostic with access to the configured service and credential files. Request normal sandbox permission if required. Do not reinstall or change permissions based on this inspection failure.');
+  if (policyStates.includes('declined')) {
     add('reviewer_policy_declined', 'Codex reviewer authorization was declined.', null, 'The saved decline is preserved. Revisit that decision explicitly before enabling automatic review authorization.');
   }
   for (const policy of policies) {
-    if (policy.state === 'blocked') add('reviewer_policy_blocked', 'Codex reviewer policy requires action.', null, policy.action);
+    if (policy.state === 'blocked') {
+      const scope = policy.config_path ? ` at ${policy.config_path}` : '';
+      add('reviewer_policy_blocked', `Codex reviewer policy requires action${scope}.`, null, policy.action);
+    }
   }
   if (policyNeedsDecision) {
     add('reviewer_policy_missing', 'Codex reviewer authorization needs a separate decision.', managerCommand('onboard', { agents, api }), 'Use “View exact changes” to inspect the policy before allowing it. The full proposal is also available with --json.');
@@ -60,22 +92,23 @@ export function installationGuidance(result, { api, uploadApproved, localNative 
   ].filter(Boolean).join(' ');
   const next = issues.length ? `${issues[0].message} ${issues[0].command ? `Run: ${issues[0].command}. ` : ''}${issues[0].instruction || ''}`.trim()
     : agents.length ? `${trust} Give the agent a small coding task. A completed review verifies activation.`
-    : 'Standalone Quick review is not supported. Configure a coding-agent hook to enable Quick review.';
+    : 'No agent hooks were selected. Standalone Quick review is not supported. Keep this installation hook-free unless the user separately requests an agent.';
   const enableAutomaticReviews = agents.length ? undefined : {
     command: managerCommand('onboard', { api }),
-    instruction: 'Choose Codex, Claude Code, or GitHub Copilot CLI, review upload permission, then review and trust the hooks in your agent.',
+    instruction: 'Optional only. No agent hooks were selected. Upload approval alone does not select an agent. Only if the user requests hooks, choose the requested agent, review upload permission, then review and trust its hooks.',
   };
   const reviewerAuthorization = {
     uploadConsent: uploadApproved ? 'approved' : 'not_approved',
     policy: !agents.includes('codex') ? 'not_required'
-      : policyInspectionError ? 'unverified'
+      : errors.length ? 'unverified'
       : policyStates.length && policyStates.every(state => state === 'configured') ? 'installed'
       : policyStates.includes('blocked') ? 'blocked'
       : policyNeedsDecision ? 'missing_or_outdated'
       : policyStates.includes('declined') ? 'declined' : 'unverified',
     activation: agents.includes('codex') ? 'unverified' : 'not_required',
   };
-  return { issues, uploadApproved, activation, reviewerAuthorization, reviewConfigured: agents.length > 0 && result.ready && uploadApproved && !issues.some(i => i.code.startsWith('reviewer_policy_')), next, enableAutomaticReviews };
+  const reviewConfigured = agents.length > 0 && result.ready && uploadApproved && ['installed', 'not_required'].includes(reviewerAuthorization.policy);
+  return { issues, uploadApproved, activation, reviewerAuthorization, reviewConfigured, next, enableAutomaticReviews };
 }
 
 export class SetupError extends Error {
