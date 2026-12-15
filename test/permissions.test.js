@@ -9,5 +9,5 @@ test('global approval covers all repositories and agents, only for the selected 
   }
   assert.equal(hasUploadApproval(state,'https://example.com/api','/another/repository','codex'),false);
   assert.equal(hasUploadApproval({grants:[]},'https://doomer.ai/api','/repo','codex'),false);
-  assert.match(uploadDisclosure('https://doomer.ai/api'), /source snapshots, task context, and finding decisions with explanations to https:\/\/doomer.ai for all repositories/);
+  assert.match(uploadDisclosure('https://doomer.ai/api'), /source snapshots, task context, Quick assessments, and finding decisions with explanations to https:\/\/doomer.ai for all repositories/);
 });

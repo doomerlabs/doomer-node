@@ -4,6 +4,9 @@ import { mkdtemp, mkdir, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { configureReviewerPolicy, inspectReviewerPolicies, removeReviewerPolicies } from '../src/reviewer-policy.js';
+import { isolateDesktopRoots } from './helpers.js';
+
+test.beforeEach(isolateDesktopRoots);
 
 test('a newly blocked proposal rejects an explicit decision, while diagnostic output is optional', async t => {
   const home = await mkdtemp(join(tmpdir(), 'blocked-policy-'));
@@ -52,9 +55,13 @@ test('a newly blocked proposal rejects an explicit decision, while diagnostic ou
 
 test('policy consent is separate, uses Go proposal commands, and preserves explicit declines', async t => {
   const home = await mkdtemp(join(tmpdir(), 'policy-'));
-  const previous = process.env.DOOMER_HOME;
-  process.env.DOOMER_HOME = home;
-  t.after(async () => { if (previous === undefined) delete process.env.DOOMER_HOME; else process.env.DOOMER_HOME = previous; await rm(home, {recursive:true,force:true}); });
+  const keys = ['HOME', 'USERPROFILE', 'DOOMER_HOME', 'CODEX_HOME', 'APPDATA', 'XDG_CONFIG_HOME'];
+  const previous = Object.fromEntries(keys.map(key => [key, process.env[key]]));
+  Object.assign(process.env, { HOME:home, USERPROFILE:home, DOOMER_HOME:home, CODEX_HOME:join(home,'.codex'), APPDATA:home, XDG_CONFIG_HOME:home });
+  t.after(async () => {
+    for (const key of keys) if (previous[key] === undefined) delete process.env[key]; else process.env[key] = previous[key];
+    await rm(home, {recursive:true,force:true});
+  });
   await writeFile(join(home,'state.json'), JSON.stringify({api:'https://doomer.ai/api',grants:[{scope:'global',api:'https://doomer.ai/api'}]}));
   let state = 'missing'; const calls=[];
   const execute = async (exe,args) => {
@@ -129,7 +136,7 @@ test('policy diagnostics inspect each existing account profile without accepting
   await writeFile(join(home,'state.json'),JSON.stringify({api:'https://doomer.ai/api',grants:[{api:'https://doomer.ai/api'}]}));
   const profile = join(home,'Library','Application Support','Codex Accounts','profiles','one','home');
   await mkdir(profile,{recursive:true});
-  await writeFile(join(profile,'hooks.json'),JSON.stringify({hooks:{Stop:[{hooks:[{command:'doomer agent-hook --managed-task-adapter'}]}]}}));
+  await writeFile(join(profile,'config.toml'),'# Profile with no hooks yet');
   const homes=[];
   const result=await inspectReviewerPolicies(process.execPath,{'api-url':'https://doomer.ai/api'},async (_exe,args,options) => {
     assert.equal(args.includes('--decision'),false);
@@ -137,6 +144,10 @@ test('policy diagnostics inspect each existing account profile without accepting
     return Buffer.from(JSON.stringify({policies:[{state:'configured'}]}));
   });
   assert.deepEqual(homes,[join(home,'.codex'),profile]);
+  const empty = await inspectReviewerPolicies(process.execPath,{'api-url':'https://doomer.ai/api'},async (_exe,_args,options) =>
+    Buffer.from(JSON.stringify({policies:options.env.CODEX_HOME === profile ? [] : [{state:'configured'}]})));
+  assert.match(empty.error,/did not confirm/);
+  assert.equal(empty.policies.length,1);
   assert.equal(result.policies.length,2);
   assert.equal(result.error,undefined);
   const decisions=[];
@@ -149,6 +160,10 @@ test('policy diagnostics inspect each existing account profile without accepting
   const ask=()=>{throw new Error('must not prompt');};
   await assert.rejects(configureReviewerPolicy(process.execPath,{'api-url':'https://doomer.ai/api','reviewer-policy':'allow','reviewer-policy-proposal':'stale'},ask,execute),/matching reviewed proposal/);
   assert.deepEqual(decisions,[]);
+  await assert.rejects(configureReviewerPolicy(process.execPath,{'api-url':'https://doomer.ai/api','reviewer-policy':'allow','reviewer-policy-proposal':'profile-digest'},ask,async (_exe,args) => {
+    assert.equal(args.includes('--decision'), false);
+    return Buffer.from(JSON.stringify({policies:[{state:'missing',install_command:[process.execPath,'--proposal','profile-digest']}]}));
+  }),/more than one Codex home/);
   await configureReviewerPolicy(process.execPath,{'api-url':'https://doomer.ai/api','reviewer-policy':'allow','reviewer-policy-proposal':'profile-digest'},ask,execute);
   assert.deepEqual(decisions,[profile], 'explicit consent targets only the matching profile');
   const partial=await configureReviewerPolicy(process.execPath,{'api-url':'https://doomer.ai/api','reviewer-policy':'allow','reviewer-policy-proposal':'profile-digest'},ask,async (exe,args,options) => {

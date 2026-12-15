@@ -9,7 +9,7 @@ import { doctorService } from './doctor-service.js';
 import { withNativeSetup, validateCLIVersion } from './native.js';
 import { inspectReviewerPolicies } from './reviewer-policy.js';
 import { SKILL_SOURCE } from './skill-source.js';
-import { reloadCodexHooks } from './codex.js';
+import { reloadCodexProfiles } from './codex.js';
 import { inspectNativeInstallation, inspectRuntimeDiagnostics } from './doctor.js';
 import { installationGuidance, managerCommand, setupStep } from './recovery.js';
 
@@ -126,7 +126,10 @@ export async function setup(options, mode) {
   if (outcome.status !== 'configured') throw new Error('Go installer did not report completion.');
   await rm(failureFile, { force: true }).catch(() => {});
   const result = await doctor({ apiURL: options['api-url'] });
-  if (outcome.agents.includes('codex')) result.codexReload = await reloadCodexHooks();
+  if (outcome.agents.includes('codex')) {
+    const codex = result.hooks.find(hook => hook.agent === 'codex');
+    result.codexReload = await reloadCodexProfiles(codex?.profiles?.map(p => p.file));
+  }
   return { ...result, agents: outcome.agents, version: metadata.version };
 }
 

@@ -36,7 +36,7 @@ async function fixture(t, codexDirectory = 'custom-codex') {
   }
   const old=join(home,'.agents','skills','doomer-review');await mkdir(old);await writeFile(join(old,'SKILL.md'),'old skill');
   await writeFile(join(managed,'state.json'),JSON.stringify({version:1,runtime,native:{path:native,sha256:hash(await readFile(native))},executable:global,binaries:{[native]:hash(await readFile(native))},agents:['codex'],grants:[{scope:'global',api}],hookFiles:[hook]}));
-  const env={...process.env,HOME:home,DOOMER_HOME:managed,CODEX_HOME:codex,CLAUDE_CONFIG_DIR:claude,UNINSTALL_AUDIT:audit};
+  const env={...process.env,HOME:home,DOOMER_HOME:managed,CODEX_HOME:codex,CLAUDE_CONFIG_DIR:claude,UNINSTALL_AUDIT:audit,XDG_CONFIG_HOME:join(home,'.config'),APPDATA:join(home,'appdata'),DOOMER_CODEX_SOCKET:''};
   return {home,managed,global,native,hook,skill,old,audit,env,run:()=>exec(process.execPath,[entry,'uninstall','--json'],{env,cwd:home})};
 }
 
@@ -141,4 +141,21 @@ test('production uninstall removes its skills when development uses isolated ski
   await assert.rejects(lstat(f.skill),{code:'ENOENT'});
   assert.equal(await readFile(join(skill,'SKILL.md'),'utf8'),'---\nname: doomer\n---\nDevelopment');
   assert.deepEqual(JSON.parse(await readFile(join(devHome,'state.json'))),dev);
+});
+
+test('uninstall finds owned Workshop hooks outside the receipt and ignores unrelated settings', async t => {
+  const f = await fixture(t);
+  const desktop = join(f.home,'.config','Doomer Developer','desktop');
+  const workspace = join(desktop,'one','home');
+  const unrelated = join(desktop,'two','home');
+  for (const home of [workspace, unrelated]) await mkdir(home, {recursive:true});
+  const file = join(workspace,'hooks.json');
+  const config = {hooks:{Stop:[{hooks:[{command:'keep'}, {command:'doomer --agent=codex --owner=doomer-node'}]}]}};
+  await writeFile(file, JSON.stringify(config));
+  await writeFile(join(unrelated,'hooks.json'), '{');
+  const result = JSON.parse((await f.run()).stdout);
+  assert.ok(result.removedHooks.includes(file));
+  assert.ok(result.codexReload.profiles.some(p => p.file === file));
+  assert.deepEqual(JSON.parse(await readFile(file)).hooks.Stop[0].hooks, [{command:'keep'}]);
+  assert.equal(await readFile(join(unrelated,'hooks.json'),'utf8'), '{');
 });

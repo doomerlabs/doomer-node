@@ -4,7 +4,9 @@ import { mkdtemp, mkdir, writeFile, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { mergeHooks, hookCommand, installHooks, checkHooks, removeHooks, withoutOwnedHooks } from '../src/hooks.js';
-import { exec } from './helpers.js';
+import { exec, isolateDesktopRoots } from './helpers.js';
+
+test.beforeEach(isolateDesktopRoots);
 
 test('hook repair is idempotent and preserves old Doomer, unrelated hooks, permissions and trust', () => {
   const original = { permissions: { deny: ['Bash(curl *)'] }, disableAllHooks: true, hooks: {
@@ -209,7 +211,7 @@ test('existing account profiles are diagnosed and repaired without enrolling emp
   await mkdir(join(root, 'unused', 'home'), {recursive:true});
   const old = {disableAllHooks:true, trust:'preserve', hooks:{Stop:[{hooks:[{type:'command',command:"'/bin/doomer' agent-hook --managed-task-adapter"},{type:'command',command:'echo unrelated'}]}]}};
   await writeFile(profile, JSON.stringify(old));
-  await writeFile(empty, '{}');
+
   const diagnosis = await checkHooks('codex', '/bin/doomer');
   assert.equal(diagnosis.configured, false);
   assert.ok(diagnosis.profiles.some(p => p.file === profile && !p.configured));
@@ -221,7 +223,7 @@ test('existing account profiles are diagnosed and repaired without enrolling emp
   assert.equal(repaired.trust,'preserve');
   assert.deepEqual(repaired.hooks.Stop[0],old.hooks.Stop[0]);
   assert.match(repaired.hooks.UserPromptSubmit[0].hooks[0].command,/watch agent/);
-  assert.equal(await readFile(empty,'utf8'),'{}');
+  await assert.rejects(readFile(empty), { code: 'ENOENT' });
   assert.equal((await installHooks('codex','/bin/doomer')).changed,false);
   assert.equal((await checkHooks('codex','/bin/doomer')).enabled,false);
   const state = JSON.parse(await readFile(join(home,'state','state.json'),'utf8'));

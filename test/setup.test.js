@@ -44,6 +44,10 @@ async function setup(t, legacy) {
   const { root, doomer, state } = f;
   const codex = join(root, '.codex', 'hooks.json');
   const claude = join(root, '.claude', 'settings.json');
+  const account = join(root, 'Library', 'Application Support', 'Codex Accounts', 'profiles', 'account', 'home');
+  const desktop = join(root, 'Library', 'Application Support', 'Doomer Developer', 'desktop', 'window', 'home');
+  await mkdir(account, { recursive: true });
+  await writeFile(join(account, 'config.toml'), '# account settings\n');
   const credentials = join(root, 'fixture-credentials');
   await mkdir(join(root, '.codex'));
   await mkdir(join(root, '.claude'));
@@ -71,6 +75,10 @@ async function setup(t, legacy) {
   assert.match(saved.identities[service], /^doomer_anon_/);
   assert.equal(saved.grants.length, 1);
   assert.ok(await lstat(saved.executable));
+  if (!legacy) {
+    assert.ok(saved.hookFiles.includes(join(account, 'hooks.json')));
+    assert.ok(install.codexReviewPolicy.profiles.some(profile => profile.file === join(account, 'hooks.json')));
+  }
   const codexBefore = await readFile(codex, 'utf8');
   const claudeBefore = await readFile(claude, 'utf8');
   const claudeSettings = JSON.parse(claudeBefore);
@@ -79,11 +87,22 @@ async function setup(t, legacy) {
   assert.ok(claudeSettings.permissions.allow.includes(`Bash(${saved.executable} watch results --control *)`));
   assert.ok(JSON.parse(codexBefore).unrelated);
 
+  // A second desktop profile appears after the initial installation.
+  await mkdir(desktop, { recursive:true });
+  await writeFile(join(desktop, 'config.toml'), '# desktop settings\n');
   const update = JSON.parse((await doomer(['update'])).stdout);
   assert.equal(update.ready, true);
   const rawUpdated = await readFile(state, 'utf8');
   const updated = JSON.parse(rawUpdated);
   assert.equal(updated.installer, 'go');
+  for (const home of [account, desktop]) {
+    const file = join(home, 'hooks.json');
+    assert.ok(updated.hookFiles.includes(file));
+    assert.ok(update.codexReload.profiles.some(profile => profile.file === file));
+    assert.ok(update.codexReviewPolicy.profiles.some(profile => profile.file === file));
+    const handlers = JSON.parse(await readFile(file)).hooks.Stop.flatMap(group => group.hooks);
+    assert.equal(handlers.filter(handler => handler.command.includes('--agent=codex')).length, 1);
+  }
   assert.equal(updated.executable, saved.executable);
   assert.equal(updated.credentialDirs[service], credentials);
   assert.deepEqual(updated.identities, saved.identities);
@@ -105,6 +124,9 @@ async function setup(t, legacy) {
   assert.deepEqual(JSON.parse(await readFile(state, 'utf8')).grants, []);
   const removed = JSON.parse((await doomer(['uninstall'])).stdout);
   assert.equal(removed.removedData, true);
+  for (const home of [account, desktop]) assert.ok(removed.removedHooks.includes(join(home, 'hooks.json')));
+  assert.equal(await readFile(join(account,'config.toml'),'utf8'), '# account settings\n');
+  assert.equal(await readFile(join(desktop,'config.toml'),'utf8'), '# desktop settings\n');
   await assert.rejects(access(state), { code: 'ENOENT' });
   assert.equal(JSON.parse(await readFile(codex, 'utf8')).unrelated, true);
   assert.deepEqual(JSON.parse(await readFile(claude, 'utf8')).permissions.allow, ['Read']);
@@ -151,6 +173,12 @@ test('interactive npx flow respects cancel and confirms service-scoped browser c
   const credentials = join(root, 'browser-credentials');
   const mockBin = join(root, 'mock-bin');
   await mkdir(mockBin);
+  // Exercise the current full-policy path independent of the machine's CLI.
+  env.PATH = `${mockBin}:${env.PATH}`;
+  await writeFile(join(mockBin,'codex'), '#!/bin/sh\necho "codex-cli 0.177.3"\n', { mode: 0o755 });
+  await mkdir(join(root,'.codex'));
+  const baseline = '[auto_review]\npolicy = "Retain the fixture’s existing review restrictions."\n';
+  await writeFile(join(root,'.codex','config.toml'), baseline);
   await writeFile(join(mockBin, process.platform === 'darwin' ? 'open' : 'xdg-open'), '#!/bin/sh\nexit 0\n', { mode: 0o755 });
   await writeFile(join(root, '.doomer.env'), `DOOMER_API_URL=${origin}/api\nDOOMER_CONFIG_DIR=${credentials}\n`);
   const doomerTTY = (responses, agentArgs = ['--agent', 'codex']) => exec('python3', ['-c', String.raw`
@@ -186,7 +214,7 @@ finally:
     os.close(master)
 `, JSON.stringify(responses), 'npx', '--yes', `--package=${archive}`, '--', 'doomer',
   'install', ...agentArgs, '--skill-source', resolve(skills), '--json'], {
-    env: { ...env, PATH: `${mockBin}:${env.PATH}` }, cwd: root, timeout: 65000,
+    env, cwd: root, timeout: 65000,
   });
 
   const cancelled = await doomerTTY([['No, exit setup', '\x1b[B\r']]);
@@ -205,6 +233,8 @@ finally:
   const before = await readFile(join(credentials, 'config.json'), 'utf8');
   const policy = await readFile(join(root, '.codex', 'config.toml'), 'utf8');
   assert.match(policy, /Doomer repository review authorization/);
+  assert.match(policy, /watch hypotheses/);
+  assert.match(policy, /Retain the fixture’s existing review restrictions/);
   const updated = JSON.parse((await doomer(['update'])).stdout);
   assert.equal(updated.uploadApproved, true);
   assert.equal(updated.reviewerAuthorization.policy, 'installed');

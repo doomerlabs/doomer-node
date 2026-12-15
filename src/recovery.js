@@ -37,15 +37,20 @@ export function installationGuidance(result, { api, uploadApproved, localNative 
     else if (!hook.enabled) add('hooks_disabled', `${hook.agent} hooks are disabled in agent settings.`, null, `Enable hooks in ${hook.agent}, then review and trust Doomer in /hooks.`);
   }
   const policyInspectionError = result.codexReviewPolicy?.error;
-  const policies = policyInspectionError ? [] : result.codexReviewPolicy?.policies || [];
+  // A failed profile must not hide a verified decision in another profile.
+  const policies = result.codexReviewPolicy?.profiles?.filter(profile => !profile.error)
+    .flatMap(profile => profile.policies) ?? (policyInspectionError ? [] : result.codexReviewPolicy?.policies || []);
   const policyStates = policies.map(policy => policy.state);
   const policyNeedsDecision = policyStates.some(state => !['configured', 'declined', 'blocked'].includes(state));
-  if (policyInspectionError) add('reviewer_policy_unavailable', `Reviewer policy inspection could not complete: ${policyInspectionError}`, managerCommand('doctor', { api }), 'Authorization is unknown, not missing. Retry this read-only diagnostic with access to the configured service and credential files; request normal sandbox permission if required. Do not reinstall or change permissions based on this inspection failure.');
-  else if (policyStates.includes('declined')) {
+  if (policyInspectionError) add('reviewer_policy_unavailable', `Reviewer policy inspection could not complete: ${policyInspectionError}`, managerCommand('doctor', { api }) + ' --verify-account', 'Authorization is unknown, not missing. Retry this read-only diagnostic with access to the configured service and credential files; request normal sandbox permission if required. Do not reinstall or change permissions based on this inspection failure.');
+  if (policyStates.includes('declined')) {
     add('reviewer_policy_declined', 'Codex reviewer authorization was declined.', null, 'The saved decline is preserved. Revisit that decision explicitly before enabling automatic review authorization.');
   }
   for (const policy of policies) {
-    if (policy.state === 'blocked') add('reviewer_policy_blocked', 'Codex reviewer policy requires action.', null, policy.action);
+    if (policy.state === 'blocked') {
+      const scope = policy.config_path ? ` at ${policy.config_path}` : '';
+      add('reviewer_policy_blocked', `Codex reviewer policy requires action${scope}.`, null, policy.action);
+    }
   }
   if (policyNeedsDecision) {
     add('reviewer_policy_missing', 'Codex reviewer authorization needs a separate decision.', managerCommand('onboard', { agents, api }), 'Use “View exact changes” to inspect the policy before allowing it. The full proposal is also available with --json.');

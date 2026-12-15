@@ -1,9 +1,9 @@
 import { isCancel, select } from '@clack/prompts';
-import { realpath, readFile } from 'node:fs/promises';
+import { lstat, realpath, readFile } from 'node:fs/promises';
 import { paths, readState, otherState, changeState, exists, run, interactiveTerminal, hasInstaller } from './system.js';
 import { doctorService } from './doctor-service.js';
-import { dirname } from 'node:path';
-import { hookFiles } from './hooks.js';
+import { basename, dirname, isAbsolute, join } from 'node:path';
+import { codexHookFiles } from './codex-profiles.js';
 
 export async function inspectReviewerPolicy(executable, options = {}, execute = run) {
   const state = await readState();
@@ -13,6 +13,7 @@ export async function inspectReviewerPolicy(executable, options = {}, execute = 
     ['--api-url', api, 'watch', 'codex-policy', '--manager-home', paths().home],
     { timeout: 30000, maxBytes: 1024 * 1024, cwd: options.cwd, ...(options.codexHome ? { env: { ...process.env, CODEX_HOME: options.codexHome } } : {}) })).toString());
   if (!Array.isArray(result.policies)) throw new Error('Go CLI does not support Codex reviewer policy setup; upgrade the native CLI.');
+  if (!result.policies.length) throw new Error('The CLI did not confirm a reviewer policy scope for this Codex home.');
   return result;
 }
 
@@ -106,7 +107,7 @@ async function configureSingleReviewerPolicy(executable, options, pick = select,
 
 export async function inspectReviewerPolicies(executable, options = {}, execute = run) {
   const profiles = [];
-  for (const file of await hookFiles('codex')) {
+  for (const file of await codexHookFiles()) {
     try {
       profiles.push({ file, ...await inspectReviewerPolicy(executable, { ...options, codexHome: dirname(file) }, execute) });
     } catch (error) {
@@ -118,7 +119,7 @@ export async function inspectReviewerPolicies(executable, options = {}, execute 
 }
 
 export async function configureReviewerPolicy(executable, options, pick = select, execute = run) {
-  const files = await hookFiles('codex');
+  const files = await codexHookFiles();
   // A supplied digest authorizes one exact proposal, not every discovered home.
   // Inspect all homes before applying any decision so a stale digest changes none.
   let targets = files;
@@ -127,6 +128,7 @@ export async function configureReviewerPolicy(executable, options, pick = select
     if (inspected.profiles.every(p => p.activation === 'not_required')) throw new Error('Upload consent is required before deciding a reviewer policy; no decision was applied.');
     const digest = options['reviewer-policy-proposal'];
     targets = inspected.profiles.filter(p => !p.error && matchesReviewedProposal(p.policies, digest)).map(p => p.file);
+    if (targets.length > 1) throw new Error('The reviewer proposal matched more than one Codex home. No decision was applied.');
     if (!targets.length) throw new Error([inspected.error, 'A matching reviewed proposal is required. Display the current proposal and pass its --reviewer-policy-proposal digest with the decision.'].filter(Boolean).join(' '));
   }
   for (const file of targets) {
@@ -136,8 +138,14 @@ export async function configureReviewerPolicy(executable, options, pick = select
 }
 
 // Teardown uses only locally recorded scopes; it must work after logout/offline.
-export async function removeReviewerPolicies(state, execute = run) {
-  const files = [...new Set([...(state.hookFiles || []).filter(file => file.endsWith('hooks.json')), ...(state.codexPolicies || []).map(policy => policy.configPath.replace(/config\.toml$/, 'hooks.json')), ...await hookFiles('codex')])];
+export async function removeReviewerPolicies(state, execute = run, filesToRemove) {
+  filesToRemove ??= await codexHookFiles({ ownedOnly: true });
+  // The hook ledger also contains Antigravity's project and user settings.
+  const recorded = (state.hookFiles || []).filter(file => typeof file === 'string' && isAbsolute(file) &&
+    basename(file) === 'hooks.json' && basename(dirname(file)) !== '.agents' &&
+    !(basename(dirname(file)) === 'config' && basename(dirname(dirname(file))) === '.gemini'));
+  const files = new Set([...recorded, ...filesToRemove,
+    ...(state.codexPolicies || []).map(policy => join(dirname(policy.configPath), 'hooks.json'))]);
   const results = [];
   const other = await otherState();
   const otherActive = await hasInstaller(other);
@@ -145,7 +153,9 @@ export async function removeReviewerPolicies(state, execute = run) {
     otherActive && other.credentialDirs?.[service] === state.credentialDirs[service]);
   for (const file of files) {
     const config = file.replace(/hooks\.json$/, 'config.toml');
-    if (!await exists(config) || !(await readFile(config, 'utf8')).includes('Doomer repository review authorization')) continue;
+    if (!await exists(config)) continue;
+    if (!(await lstat(config)).isFile()) throw new Error(`Expected a regular Codex config file at ${config}. Installation retained.`);
+    if (!(await readFile(config, 'utf8')).includes('Doomer repository review authorization')) continue;
     if (!state.native?.path || !await exists(state.native.path)) throw new Error('Cannot remove Codex review permissions: installed CLI is missing. Installation retained.');
     const result = JSON.parse((await execute(state.native.path,
       ['watch', 'codex-policy', '--remove', '--manager-home', paths().home, ...shared.flatMap(service => ['--preserve-service', service])],

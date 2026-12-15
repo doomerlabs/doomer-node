@@ -6,7 +6,7 @@ import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {once} from 'node:events';
 import {WebSocketServer} from 'ws';
-import {reloadCodexHooks} from '../src/codex.js';
+import {reloadCodexHooks, reloadCodexProfiles} from '../src/codex.js';
 
 async function server(t,handle) {
   const root=await mkdtemp(join(tmpdir(),'doomer-codex-reload-'));
@@ -49,4 +49,32 @@ test('unresponsive servers time out instead of hanging installation',async t=>{
 test('missing control sockets do not claim a reload',async()=>{
   const result=await reloadCodexHooks({socketPath:join(tmpdir(),'missing-doomer-control-socket')});
   assert.equal(result.reloaded,false);assert.equal(result.restartRequired,true);
+});
+
+test('a socket override reloads only the invoking profile and preserves other restart requirements', async t => {
+  const root = await mkdtemp(join(tmpdir(),'doomer-codex-profiles-'));
+  const home = process.env.CODEX_HOME;
+  const override = process.env.DOOMER_CODEX_SOCKET;
+  t.after(async () => {
+    if (home === undefined) delete process.env.CODEX_HOME; else process.env.CODEX_HOME = home;
+    if (override === undefined) delete process.env.DOOMER_CODEX_SOCKET; else process.env.DOOMER_CODEX_SOCKET = override;
+    await rm(root,{recursive:true,force:true});
+  });
+  let reloads = 0;
+  process.env.CODEX_HOME = root;
+  process.env.DOOMER_CODEX_SOCKET = await server(t,(socket,message) => {
+    if (message.method === 'initialize') socket.send(JSON.stringify({id:message.id,result:{}}));
+    if (message.method === 'config/batchWrite') {
+      reloads++;
+      socket.send(JSON.stringify({id:message.id,result:{status:'ok'}}));
+    }
+  });
+  const other = join(root,'other','hooks.json');
+  const result = await reloadCodexProfiles([join(root,'hooks.json'),other]);
+  assert.equal(reloads,1);
+  assert.equal(result.reloaded,false);
+  assert.equal(result.restartRequired,true);
+  assert.equal(result.profiles[0].reloaded,true);
+  assert.equal(result.profiles[1].reloaded,false);
+  assert.ok(result.reason.includes(other));
 });

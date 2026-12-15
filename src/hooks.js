@@ -1,7 +1,8 @@
 import { homedir } from 'node:os';
 import { basename, join, dirname, resolve, isAbsolute } from 'node:path';
-import { readFile, readdir, lstat, realpath } from 'node:fs/promises';
+import { readFile, lstat, realpath } from 'node:fs/promises';
 import { atomicWrite, quote, readJSON, readState, locked, paths, nativePath, changeState, developmentInstall, run } from './system.js';
+import { codexHome, codexHookFiles, checkCodexHookPath } from './codex-profiles.js';
 import { supportsCopilot, supportsAntigravity } from './native.js';
 
 export const agentLabels = { claude: 'Claude Code', codex: 'Codex', copilot: 'GitHub Copilot CLI', antigravity: 'Antigravity CLI' };
@@ -19,7 +20,7 @@ const timeouts = { UserPromptSubmit: 45, Stop: 60, Interrupt: 15, SessionEnd: 15
 const marker = () => developmentInstall() ? '--owner=doomer-node-dev' : '--owner=doomer-node';
 export function hookFile(agent) {
   if (agent === 'claude') return join(process.env.CLAUDE_CONFIG_DIR || join(homedir(), '.claude'), 'settings.json');
-  if (agent === 'codex') return join(process.env.CODEX_HOME || join(homedir(), '.codex'), 'hooks.json');
+  if (agent === 'codex') return join(codexHome(), 'hooks.json');
   if (agent === 'copilot') return join(copilotHome(), 'hooks', copilotHookFilename);
   if (agent === 'antigravity') return join(antigravityHome(), 'hooks.json');
   throw new Error(`Unsupported agent ${agent}. Choose claude, codex, copilot, or antigravity.`);
@@ -27,8 +28,6 @@ export function hookFile(agent) {
 
 const copilotHome = () => resolve(process.env.COPILOT_HOME || join(homedir(), '.copilot'));
 export const agentSkillPath = agent => join(agent === 'copilot' ? copilotHome() : dirname(hookFile(agent)), 'skills', 'doomer');
-// Update existing Codex Accounts profiles as well as the invoking environment.
-// Empty profiles are not enrolled merely because their directory exists.
 export async function hookFiles(agent) {
   const files = [hookFile(agent)];
   if (agent === 'copilot') {
@@ -47,27 +46,7 @@ export async function hookFiles(agent) {
     }
     return profiles.length ? [...new Set(profiles)] : files;
   }
-  if (agent !== 'codex') return files;
-  const candidates = [join(homedir(), '.codex', 'hooks.json')];
-  const root = join(homedir(), 'Library', 'Application Support', 'Codex Accounts', 'profiles');
-  let entries = [];
-  try { entries = await readdir(root, { withFileTypes: true }); }
-  catch (error) { if (error.code !== 'ENOENT') throw error; }
-  for (const entry of entries) {
-    if (entry.isDirectory()) candidates.push(join(root, entry.name, 'home', 'hooks.json'));
-  }
-  for (const file of candidates) {
-    if (files.includes(file)) continue;
-    let content;
-    try {
-      if (!(await lstat(file)).isFile()) continue;
-      content = await readFile(file, 'utf8');
-    } catch (error) { if (error.code === 'ENOENT') continue; throw error; }
-    // Include malformed existing Doomer files so diagnostics report them and
-    // repair refuses to overwrite them, rather than silently skipping a profile.
-    if (content.includes(marker()) || content.includes('--managed-task-adapter')) files.push(file);
-  }
-  return files;
+  return agent === 'codex' ? codexHookFiles() : files;
 }
 
 async function antigravityCheckout(file) {
@@ -194,6 +173,7 @@ function withoutAntigravityHooks(config) {
 }
 
 export async function removeHooks(file, codex = false) {
+  if (basename(file) === 'hooks.json') await checkCodexHookPath(file);
   // Read first: an absent configuration is a no-op, not a directory to create.
   let original;
   try { original = await readFile(file, 'utf8'); } catch (error) { if (error.code === 'ENOENT') return { removed: false }; throw error; }
@@ -276,6 +256,7 @@ async function installHookFile(agent, executable, file, editTargets) {
   if (agent === 'antigravity') await requireIgnoredAntigravityHook(file);
   await changeState(state => { delete state.hookRoot; state.hookFiles = [...new Set([...(state.hookFiles || []), file])]; });
   return locked(file, async () => {
+    if (agent === 'codex') await checkCodexHookPath(file);
     let original;
     try { original = await readFile(file, 'utf8'); } catch (error) { if (error.code !== 'ENOENT') throw error; }
     const next = mergeHooks(original === undefined ? {} : JSON.parse(original), agent, executable, editTargets);
@@ -289,6 +270,7 @@ async function installHookFile(agent, executable, file, editTargets) {
 async function checkHookFile(agent, executable, file, editTargets) {
   try {
     if (agent === 'antigravity' && file !== hookFile(agent)) await antigravityCheckout(file);
+    if (agent === 'codex') await checkCodexHookPath(file);
     const config = await readJSON(file, {});
     if (agent === 'antigravity') {
       const handlers = antigravityHandlers(config);
@@ -338,6 +320,13 @@ export async function installHooks(agent, executable = nativePath()) {
   const files = await hookFiles(agent);
   if (agent === 'antigravity') {
     for (const file of files) await requireIgnoredAntigravityHook(file);
+  }
+  // Reject invalid settings in any profile before touching the first one.
+  if (agent === 'codex') {
+    for (const file of files) {
+      await checkCodexHookPath(file);
+      validate(await readJSON(file, {}));
+    }
   }
   const results = [];
   for (const file of files) results.push(await installHookFile(agent, executable, file, editTargets));

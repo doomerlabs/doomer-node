@@ -207,3 +207,30 @@ test('blocked current policy displays its specific administrator action', () => 
   assert.deepEqual(result.issues.map(({ code, instruction, command }) => [code, instruction, command]),
     [['reviewer_policy_blocked', action, undefined]]);
 });
+
+test('each profile keeps its own policy and reload status even when another profile failed inspection', () => {
+  const file = '/account/hooks.json';
+  const desktop = '/desktop/hooks.json';
+  const action = 'Check the desktop administrator policy.';
+  const state = installed();
+  state.hooks[0].profiles = [{file, configured:true}, {file:desktop, configured:true}];
+  state.codexReviewPolicy = {
+    error: 'Account lookup failed',
+    profiles: [
+      { file, error:'Account lookup failed', policies:[] },
+      { file:desktop, policies:[{state:'blocked',config_path:'/desktop/config.toml',action}] },
+    ],
+  };
+  state.codexReload = { profiles:[{file, reloaded:true}, {file:desktop, reloaded:false}] };
+  const result = installationGuidance(state, { uploadApproved:true });
+  assert.equal(result.reviewerAuthorization.policy, 'unverified');
+  assert.equal(result.reviewConfigured, false);
+  assert.match(result.issues[0].command, /--verify-account/);
+  assert.ok(result.issues.some(issue => issue.instruction === action && issue.message.includes('/desktop/config.toml')));
+  for (const format of [formatSetup, formatDoctor]) {
+    const text = format({...state, ...result}, { color:false });
+    assert.match(text, /account\/hooks.json: .*review policy unverified.*reloaded/);
+    assert.match(text, /desktop\/hooks.json: .*review policy blocked.*restart required/);
+    assert.ok(text.includes(action));
+  }
+});
