@@ -109,8 +109,31 @@ async function setup(t, legacy) {
   assert.deepEqual(updated.grants, saved.grants);
   const grantBytes = raw => raw.match(/"grants":\s*(\[[\s\S]*?\])/)[1];
   assert.equal(grantBytes(rawUpdated), grantBytes(raw));
-  assert.equal(await readFile(codex, 'utf8'), codexBefore);
-  assert.equal(await readFile(claude, 'utf8'), claudeBefore);
+  const codexAfter = await readFile(codex, 'utf8');
+  if (legacy && !JSON.parse(codexBefore).hooks.PreToolUse) {
+    // Older versions predate edit registration. Only this event may be added.
+    const upgraded = JSON.parse(codexAfter);
+    const handlers = upgraded.hooks.PreToolUse.flatMap(group => group.hooks);
+    assert.equal(handlers.length, 1);
+    assert.equal(handlers[0].command, upgraded.hooks.UserPromptSubmit[0].hooks[0].command);
+    delete upgraded.hooks.PreToolUse;
+    assert.deepEqual(upgraded, JSON.parse(codexBefore));
+  } else {
+    assert.equal(codexAfter, codexBefore);
+  }
+  const claudeAfter = await readFile(claude, 'utf8');
+  if (legacy && !JSON.parse(claudeBefore).hooks.PermissionDenied) {
+    const upgraded = JSON.parse(claudeAfter);
+    assert.equal(upgraded.hooks.PermissionDenied.length, 1);
+    const [group] = upgraded.hooks.PermissionDenied;
+    assert.equal(group.matcher, 'Bash');
+    assert.equal(group.hooks.length, 1);
+    assert.equal(group.hooks[0].command, upgraded.hooks.UserPromptSubmit[0].hooks[0].command);
+    delete upgraded.hooks.PermissionDenied;
+    assert.deepEqual(upgraded, JSON.parse(claudeBefore));
+  } else {
+    assert.equal(claudeAfter, claudeBefore);
+  }
   if (legacy) assert.notEqual(updated.native.sha256, saved.native.sha256);
   const diagnosis = JSON.parse((await exec(updated.executable, ['watch', 'diagnose', '--manager-home', resolve(state, '..'), '--agent', 'codex'], { cwd: root, env: { PATH: process.env.PATH, HOME: root } })).stdout);
   assert.equal(diagnosis.upload_approved, true);
