@@ -389,11 +389,13 @@ settings are preserved.
 
 The Go installer checks the Codex CLI version it finds on `PATH`. For
 supported Codex 0.169 through 0.177 releases, `auto_review.policy` replaces
-the entire default policy. Doomer can propose a scoped change only if that
-profile already has a full policy. With a missing baseline or a managed
-override, follow the reported guidance for that profile. Doomer preserves
-the defaults and leaves the authorization unverified. Check the active
-profile and policy source in the affected Codex session using `/debug-config`.
+the entire default policy. Doomer proposes adding its scoped approval to the
+profile’s existing full policy, preserving custom rules. If there is no full
+policy, Doomer can offer a local copy of the cached Codex default after
+verifying its checksum. Accepting that copy stops automatic updates to the
+default policy for that profile. Doomer respects saved declines and managed
+overrides. If the default cannot be verified, follow the guidance for that
+profile. Check the active policy source in Codex using `/debug-config`.
 
 `doctor --json` reports reviewer authorization as unverified and directs recovery
 through `onboard` without making account-verification network calls. Configured
