@@ -14,7 +14,8 @@ test('configured hooks do not imply upload consent or activation', () => {
   assert.match(result.issues[0].command, /--api-url https:\/\/service.example\/api/);
   assert.doesNotMatch(result.issues[0].command, /--approve-uploads/);
   const approved = installationGuidance(state, { uploadApproved: true });
-  assert.equal(approved.reviewConfigured, true);
+  assert.equal(approved.reviewConfigured, false, 'offline Doctor cannot confirm Codex policy');
+  assert.equal(approved.reviewerAuthorization.policy, 'unverified');
   assert.equal(approved.activation, 'unverified');
   const text = formatSetup({ ...state, ...approved, codexReload: { restartRequired: true } });
   assert.match(text, /set up for Codex/);
@@ -194,6 +195,49 @@ test('failed policy inspection requests a diagnostic retry rather than reinstall
   assert.match(issue.command,/ doctor /);
   assert.match(issue.instruction,/unknown, not missing/);
   assert.doesNotMatch(issue.command,/onboard/);
+});
+
+test('empty, failed and malformed policy scopes never count as installed', () => {
+  const file = '/account/hooks.json';
+  const state = installed();
+  state.hooks[0].profiles = [{ file, configured: true }];
+  for (const report of [
+    { profiles: [] }, { policies: [] }, { profiles: [null] }, { profiles: 'invalid' },
+    { profiles: [{ file }] }, { profiles: [{ file, policies: [] }] },
+    { profiles: [{ file, policies: 'invalid' }] },
+    { profiles: [{ file, policies: [null, { state: 'configured' }] }] },
+    { profiles: [{ file, policies: [{ state: 'unknown' }] }] },
+    { profiles: [{ file, error: 'could not read' }], policies: [{ state: 'configured' }] },
+  ]) {
+    state.codexReviewPolicy = report;
+    const guidance = installationGuidance(state, { uploadApproved: true });
+    assert.equal(guidance.reviewConfigured, false);
+    assert.equal(guidance.reviewerAuthorization.policy, 'unverified');
+    assert.equal(guidance.issues[0].code, 'reviewer_policy_unavailable');
+    for (const format of [formatSetup, formatDoctor]) {
+      const summary = format({ ...state, ...guidance }, { color: false });
+      assert.doesNotMatch(summary, /review policy configured/);
+    }
+  }
+});
+
+test('each failed profile gets a diagnostic and saved declines remain visible', () => {
+  const profiles = [
+    { file: '/one/hooks.json', error: 'first failed', policies: [{ state: 'declined' }] },
+    { file: '/two/hooks.json', error: 'second failed' },
+    { file: '/other/hooks.json', policies: [{ state: 'configured' }] },
+  ];
+  const result = installationGuidance({ ...installed(), codexReviewPolicy: { profiles } }, { uploadApproved: true });
+  assert.equal(result.reviewConfigured, false);
+  assert.deepEqual(result.issues.map(i => i.code), ['reviewer_policy_unavailable', 'reviewer_policy_unavailable', 'reviewer_policy_declined']);
+  assert.ok(result.issues[0].message.includes('/one/hooks.json: first failed'));
+  assert.ok(result.issues[1].message.includes('/two/hooks.json: second failed'));
+  for (const fallback of [[], [profiles[1]]]) {
+    const codexReviewPolicy = { profiles: fallback, policies: [{ state: 'declined' }] };
+    const guidance = installationGuidance({ ...installed(), codexReviewPolicy }, { uploadApproved: true });
+    assert.ok(guidance.issues.some(i => i.code === 'reviewer_policy_declined'));
+    assert.equal(guidance.reviewConfigured, false);
+  }
 });
 
 test('blocked current policy displays its specific administrator action', () => {

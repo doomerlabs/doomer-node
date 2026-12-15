@@ -53,7 +53,13 @@ export async function reloadCodexHooks({ home = codexHome(), socketPath, timeout
 // Each desktop profile has its own app server. A single successful reload
 // says nothing about the other profiles or the user's hook trust decisions.
 export async function reloadCodexProfiles(files) {
-  if (!files?.length) files = await codexHookFiles();
+  // Discovery is also used by refresh-hooks. Only installations on disk
+  // should be contacted. Uninstall passes its exact list after removal.
+  if (!files?.length) files = await codexHookFiles({ ownedOnly: true });
+  if (!files.length) return {
+    profiles: [], reloaded: false, restartRequired: false, skipped: true,
+    reason: 'No Codex profiles have Doomer hooks to reload.',
+  };
   const profiles = await Promise.all(files.map(async file => ({
     file, ...await reloadCodexHooks({ home: dirname(file) }),
   })));
@@ -67,6 +73,7 @@ export async function reloadCodexProfiles(files) {
 }
 
 export function reloadMessage(result) {
+  if (result.skipped) return result.reason;
   return result.reloaded
     ? 'Codex hooks reloaded without restarting. Open /hooks to review and trust new or changed hooks.'
     : `Codex hooks need a session restart: ${result.reason}`;

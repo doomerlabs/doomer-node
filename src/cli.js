@@ -150,7 +150,7 @@ export async function main(args) {
     case 'refresh-hooks': {
       const result=await reloadCodexProfiles();
       console.log(options.json ? JSON.stringify(result,null,2) : reloadMessage(result));
-      return result.reloaded ? 0 : 1;
+      return result.reloaded || result.skipped ? 0 : 1;
     }
     case 'upgrade': {
       const result = await upgradeNative({ check: options.check });

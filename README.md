@@ -214,7 +214,9 @@ manage trust in the agent's native controls. Setup prints each Codex hook path
 and asks the corresponding local server to reload through its Unix control
 socket. The request uses `config/batchWrite` with empty edits and
 `reloadUserConfig: true`. It leaves settings and trust decisions unchanged.
-`refresh-hooks` repeats the request on demand. The CLI identifies each
+`refresh-hooks` repeats the request for profiles with installed Doomer hooks.
+It skips unrelated profiles and reports when there is nothing to reload.
+The CLI identifies each
 profile that still needs a session restart. `DOOMER_CODEX_SOCKET` overrides
 the control socket for the invoking profile only.
 

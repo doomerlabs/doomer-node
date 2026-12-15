@@ -127,8 +127,16 @@ export async function setup(options, mode) {
   await rm(failureFile, { force: true }).catch(() => {});
   const result = await doctor({ apiURL: options['api-url'] });
   if (outcome.agents.includes('codex')) {
-    const codex = result.hooks.find(hook => hook.agent === 'codex');
-    result.codexReload = await reloadCodexProfiles(codex?.profiles?.map(p => p.file));
+    // Read the installed handlers directly even if Doctor has no profile
+    // list for this setup. Never refresh an unrelated desktop session.
+    result.codexReload = await reloadCodexProfiles();
+    if (result.codexReload.skipped) {
+      result.ready = false;
+      result.reviewConfigured = false;
+      const instruction = 'Check the Codex home and run install-hooks --agent codex to repair the installation.';
+      if (!result.issues.length) result.next = result.codexReload.reason + ' ' + instruction;
+      result.issues.push({ code: 'codex_hooks_missing', message: result.codexReload.reason, instruction });
+    }
   }
   return { ...result, agents: outcome.agents, version: metadata.version };
 }

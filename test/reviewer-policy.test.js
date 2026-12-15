@@ -28,6 +28,18 @@ test('a newly blocked proposal rejects an explicit decision, while diagnostic ou
   const action = 'Ask the Codex administrator to inspect guardian_policy_config.';
   const blocked = [{ state: 'blocked' }, { state: 'blocked', action }];
   const pending = { state: 'missing', install_command: [process.execPath, '--proposal', 'scope-digest', '--decision', 'allow'] };
+  for (const [policies, reason] of [
+    [[pending, pending], /matching reviewed proposal/],
+    [[{ ...pending, decline_command: pending.install_command }], /Invalid reviewer policy command/],
+    [[{ ...pending, decline_command: [process.execPath, '--proposal', 'other', '--decision', 'decline'] }], /Invalid reviewer policy command/],
+  ]) {
+    await assert.rejects(configureReviewerPolicy(process.execPath, {
+      'api-url': api, 'reviewer-policy': 'decline', 'reviewer-policy-proposal': 'scope-digest',
+    }, assert.fail, async (_exe, args) => {
+      assert.equal(args.includes('--decision'), false);
+      return Buffer.from(JSON.stringify({ policies }));
+    }), reason);
+  }
   let inspections = 0;
   const ask = () => assert.fail('blocked policy prompted for consent');
   const execute = async (_exe, args) => {
@@ -146,7 +158,8 @@ test('policy diagnostics inspect each existing account profile without accepting
   assert.deepEqual(homes,[join(home,'.codex'),profile]);
   const empty = await inspectReviewerPolicies(process.execPath,{'api-url':'https://doomer.ai/api'},async (_exe,_args,options) =>
     Buffer.from(JSON.stringify({policies:options.env.CODEX_HOME === profile ? [] : [{state:'configured'}]})));
-  assert.match(empty.error,/did not confirm/);
+  assert.equal(empty.error, undefined);
+  assert.equal(empty.profiles[1].activation, 'unverified');
   assert.equal(empty.policies.length,1);
   assert.equal(result.policies.length,2);
   assert.equal(result.error,undefined);
@@ -158,6 +171,22 @@ test('policy diagnostics inspect each existing account profile without accepting
     return Buffer.from(JSON.stringify({policies:[{state:'missing',extra_policy:'scoped',changes:[],install_command:[process.execPath,'--proposal',digest,'--decision','allow']}]}));
   };
   const ask=()=>{throw new Error('must not prompt');};
+  for (const policies of [[], [null], [{ state: 'unexpected' }], undefined]) {
+    let transcript = '';
+    const output = { write: text => { transcript += text; } };
+    const inspect = async (_exe, args, options) => {
+      assert.equal(args.includes('--decision'), false);
+      return Buffer.from(JSON.stringify({ policies: options.env.CODEX_HOME === profile ? [{ state: 'declined' }] : policies }));
+    };
+    const configured = await configureReviewerPolicy(process.execPath, { 'api-url':'https://doomer.ai/api', output }, ask, inspect);
+    assert.match(transcript, /previously declined/);
+    assert.deepEqual(configured.policies, [{ state: 'declined' }]);
+    if (policies?.length === 0) assert.equal(configured.error, undefined);
+    else assert.match(configured.error, /policy/);
+    await assert.rejects(configureReviewerPolicy(process.execPath, {
+      'api-url': 'https://doomer.ai/api', 'reviewer-policy': 'allow', 'reviewer-policy-proposal': 'stale',
+    }, ask, inspect), /matching reviewed proposal/);
+  }
   await assert.rejects(configureReviewerPolicy(process.execPath,{'api-url':'https://doomer.ai/api','reviewer-policy':'allow','reviewer-policy-proposal':'stale'},ask,execute),/matching reviewed proposal/);
   assert.deepEqual(decisions,[]);
   await assert.rejects(configureReviewerPolicy(process.execPath,{'api-url':'https://doomer.ai/api','reviewer-policy':'allow','reviewer-policy-proposal':'profile-digest'},ask,async (_exe,args) => {

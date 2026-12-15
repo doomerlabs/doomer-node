@@ -2,6 +2,7 @@ import { access, realpath, stat } from 'node:fs/promises';
 import { constants } from 'node:fs';
 import { supportsWatch } from './native.js';
 import { agentLabels } from './hooks.js';
+import { validReviewerPolicy } from './reviewer-policy.js';
 import { delimiter, dirname, join, basename } from 'node:path';
 import { metadata, nativePath, developmentInstall, run } from './system.js';
 
@@ -64,8 +65,9 @@ export async function inspectRuntimeDiagnostics(state, inspection, repo) {
 
 function profileLines(hook, result) {
   const codex = hook?.agent === 'codex';
-  const policies = new Map(codex ? result.codexReviewPolicy?.profiles?.map(p => [p.file, p]) : []);
-  const reloads = new Map(codex ? result.codexReload?.profiles?.map(p => [p.file, p]) : []);
+  const byFile = profiles => new Map(codex && Array.isArray(profiles) ? profiles.filter(p => p?.file).map(p => [p.file, p]) : []);
+  const policies = byFile(result.codexReviewPolicy?.profiles);
+  const reloads = byFile(result.codexReload?.profiles);
   return (hook?.profiles || []).map(profile => {
     const policy = policies.get(profile.file);
     const reload = reloads.get(profile.file);
@@ -74,7 +76,8 @@ function profileLines(hook, result) {
       : profile.configured ? 'configured; activation unverified' : 'hooks need repair');
     const details = [status];
     if (policy) {
-      const states = policy.error ? 'unverified' : policy.policies.map(p => p.state).join(', ') || 'unverified';
+      const states = !policy.error && Array.isArray(policy.policies) && policy.policies.length && policy.policies.every(validReviewerPolicy)
+        ? policy.policies.map(p => p.state).join(', ') : 'unverified';
       details.push(`review policy ${states}`);
     }
     if (reload) details.push(reload.reloaded ? 'reloaded' : 'restart required');

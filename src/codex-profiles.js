@@ -63,16 +63,30 @@ function hasOwnedCommand(text, dev, requireCodex) {
     })));
 }
 
+// The ledger also contains Antigravity project and user settings. Those
+// ambiguous names need explicit Codex discovery or a Codex command instead.
+export function recordedCodexHookFiles(state) {
+  return (state.hookFiles || []).filter(file => typeof file === 'string' && isAbsolute(file))
+    .map(file => resolve(file))
+    .filter(file => basename(file) === 'hooks.json' && basename(dirname(file)) !== '.agents' &&
+      !(basename(dirname(file)) === 'config' && basename(dirname(dirname(file))) === '.gemini'));
+}
+
 // Keep discovery aligned with native npm-setup. The invoking home is explicit,
 // even when new. A previously used custom home must still have our Codex hook.
-export async function codexHookFiles({ ownedOnly = false } = {}) {
+export async function codexHookFiles({ ownedOnly = false, policyRemoval = false } = {}) {
   const active = codexHome();
-  const files = [join(active, 'hooks.json')];
+  const files = [];
+  const dev = developmentInstall();
+  const activeFile = join(active, 'hooks.json');
+  if (ownedOnly || policyRemoval) {
+    const text = (await info(activeFile))?.isFile() ? await readFile(activeFile, 'utf8') : '';
+    if (hasOwnedCommand(text, dev, false) || (!ownedOnly && !hasOwnedCommand(text, !dev, false))) files.push(activeFile);
+  } else files.push(activeFile);
   const seen = new Set([await realpath(active).catch(error => {
     if (error.code !== 'ENOENT') throw error;
     return active;
   })]);
-  const dev = developmentInstall();
   async function add(home, recorded) {
     if (!(await info(home))?.isDirectory()) return;
     const identity = await realpath(home);
@@ -83,7 +97,7 @@ export async function codexHookFiles({ ownedOnly = false } = {}) {
     if (recorded || dev || ownedOnly) {
       if (!hasOwnedCommand(text, dev, dev || recorded)) return;
     } else {
-      if (!await initialized(home, hook)) return;
+      if (!await initialized(home, hook) && !(policyRemoval && await info(join(home, 'config.toml')))) return;
       if (hasOwnedCommand(text, true, false) && !hasOwnedCommand(text, false, false)) return;
     }
     seen.add(identity);

@@ -6,7 +6,7 @@ import { agents, hookFile, globalSkillPaths, removeHooks } from './hooks.js';
 import { paths, nativePath, developmentInstall, packageRoot, readState, otherState, readJSON, writeJSON, changeState, exists, locked, run, hash, hasInstaller } from './system.js';
 import { endpoint } from './api.js';
 import { removeClaudeReviewPermission } from './claude-policy.js';
-import { codexHookFiles } from './codex-profiles.js';
+import { codexHookFiles, recordedCodexHookFiles } from './codex-profiles.js';
 import { reloadCodexProfiles } from './codex.js';
 import { removeReviewerPolicies } from './reviewer-policy.js';
 
@@ -97,17 +97,26 @@ export async function uninstall() {
   }
   // Keep the ownership ledger and executable until permission cleanup succeeds.
   await removeClaudeReviewPermission();
-  const codexFiles = new Set(await codexHookFiles({ ownedOnly: true }));
-  result.codexPolicies = await removeReviewerPolicies(state, run, [...codexFiles]);
+  const codexFiles = new Set([...recordedCodexHookFiles(state), hookFile('codex'),
+    ...await codexHookFiles({ ownedOnly: true })].map(file => resolve(file)));
+  result.codexPolicies = await removeReviewerPolicies(state);
   if(await exists(p.state)) await changeState(s=>{s.grants=[];});
-  const files = new Set([...(state.hookFiles || []), ...agents.map(hookFile), ...codexFiles]);
-  const removedCodex = [];
+  const files = new Set([...(state.hookFiles || []), ...agents.map(hookFile), ...codexFiles].map(file => resolve(file)));
+  const removedCodex = new Set(result.codexPolicies.filter(policy => policy.changed)
+    .map(policy => join(dirname(policy.file), 'hooks.json')));
+  const failures = [];
   for (const file of files) {
-    const removal = await removeHooks(file, codexFiles.has(resolve(file)));
-    if (removal.removed) result.removedHooks.push(file);
-    if (removal.codex) removedCodex.push(file);
+    try {
+      const removal = await removeHooks(file, codexFiles.has(file));
+      if (removal.removed) result.removedHooks.push(file);
+      if (removal.codex) removedCodex.add(file);
+    } catch (error) {
+      if (!codexFiles.has(file)) throw error;
+      failures.push(`${file}: ${error.message}`);
+    }
   }
-  if (removedCodex.length) result.codexReload = await reloadCodexProfiles(removedCodex);
+  if (removedCodex.size) result.codexReload = await reloadCodexProfiles([...removedCodex]);
+  if (failures.length) throw new Error(`Codex hook cleanup incomplete. Installation retained. ${failures.join('; ')}`);
   if(homeExists)await stopWatchers(p.home,state);
   const skills=[...new Set([...(state.skillPaths||[]),...globalSkillPaths()])];
   // Remove per-agent links before the shared canonical copy.
