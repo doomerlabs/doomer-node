@@ -227,7 +227,9 @@ A ready review does not certify that the agent addressed every finding.
 
 `doctor` inspects the actual skill, executable, and hooks. It reports saved
 configuration separately from unverified native activation. `install-hooks`
-repairs this Node CLI's hooks. `update` uses the Go release selected by the running npm package, then Go refreshes
+repairs this Node CLI's hooks. When adding Claude to a hook-free installation,
+run `update` afterward to install its agent-specific skill without granting uploads.
+`update` uses the Go release selected by the running npm package, then Go refreshes
 the skill through the upstream skills CLI and repairs configured hooks as needed.
 `revoke` removes saved upload permission for the configured service, not hosted
 reviews. Legacy repository-specific approvals retain their original scope;

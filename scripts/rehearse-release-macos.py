@@ -77,7 +77,7 @@ def main():
         home = root / 'home'
         home.mkdir()
         env = {k: v for k, v in os.environ.items() if not k.startswith(('DOOMER_', 'CODEX_', 'CLAUDE_', 'XDG_', 'NPM_CONFIG_'))}
-        env.update(HOME=str(home), CODEX_HOME=str(home / '.codex'), CLAUDE_CONFIG_DIR=str(home / '.claude'),
+        env.update(HOME=str(home), APPDATA=str(home / 'AppData'), CODEX_HOME=str(home / '.codex'), CLAUDE_CONFIG_DIR=str(home / '.claude'),
                    DOOMER_NATIVE_BINARY=str(native), XDG_DATA_HOME=str(home / '.local/share'),
                    XDG_CONFIG_HOME=str(home / '.config'), NPM_CONFIG_CACHE=str(root / 'npm-cache'),
                    NPM_CONFIG_USERCONFIG=str(root / 'npmrc'), GIT_CONFIG_GLOBAL='/dev/null')
@@ -90,7 +90,18 @@ def main():
             return json.loads(result.stdout)
         standalone = manager('install', '--no-hooks')
         assert standalone['ready'] and standalone['agents'] == [] and not standalone['uploadApproved']
-        manager('install-hooks', '--agent', 'codex,claude')
+        installed = manager('install-hooks', '--agent', 'codex,claude')
+        assert installed['installed'] and set(installed['agents']) == {'codex', 'claude'}
+        # Inspect both hooks before update can repair anything. The hook-only
+        # command does not install Claude's agent-specific copy of the skill.
+        for agent, path in [('codex', home / '.codex/hooks.json'), ('claude', home / '.claude/settings.json')]:
+            groups = json.loads(path.read_text())['hooks']['UserPromptSubmit']
+            commands = [h.get('command', '').split() for group in groups for h in group['hooks']]
+            assert sum(f'--agent={agent}' in args and '--owner=doomer-node' in args for args in commands) == 1
+        state = json.loads((home / '.local/share/doomer-node/state.json').read_text())
+        assert not state['grants']
+        refreshed = manager('update')
+        assert refreshed['skill'] == 'installed' and not refreshed['uploadApproved']
         hooked = manager('doctor')
         assert hooked['ready'] and not hooked['uploadApproved']
         assert {h['agent'] for h in hooked['hooks'] if h['configured']} == {'codex', 'claude'}
