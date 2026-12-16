@@ -1,6 +1,6 @@
 {
   "name": "@doomerlabs/doomer",
-  "version": "0.1.0-beta.35",
+  "version": "0.1.0-beta.36",
   "description": "Doomer Quick reviews and deterministic coding-agent setup",
   "type": "module",
   "bin": {
@@ -38,7 +38,7 @@
     "ws": "^8.23.1"
   },
   "doomer": {
-    "cliVersion": "2026.12.15.1-beta.4",
-    "cliArchiveSha256": "c7943b5eb73bc3d56eee8c58dd599025ed0b1b622bf89c16e9dc4a51a2b25ab2"
+    "cliVersion": "2026.12.16.1-beta.1",
+    "cliArchiveSha256": "5c48d54d5ad9501be386541498d563d3a3b244babe16e37ac52e748ae6f441ed"
   }
 }
