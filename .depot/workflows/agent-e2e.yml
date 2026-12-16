@@ -45,7 +45,7 @@ jobs:
         with:
           repository: doomerlabs/doomer
           # Source commit of the published CLI pinned by package.json.
-          ref: 067a7f532c310e6b7f86f6d5efbe02a99cd0852e
+          ref: 077e37d70ec04eafa2b0ba0f5f900aef5f06c7ad
           path: candidate-cli
           persist-credentials: false
       - uses: actions/setup-go@4dc6199c7b1a012772edbd06daecab0f50c9053c
@@ -61,8 +61,9 @@ jobs:
           package=json.loads((pathlib.Path(os.environ['COMPONENT_SOURCE'])/'package.json').read_text())
           version=package['doomer']['cliVersion']
           expected_digest=package['doomer'].get('cliArchiveSha256','')
-          if not re.fullmatch(r'20\d{2}\.\d{1,2}\.\d{1,2}\.\d+-beta\.\d+',version):
-              raise SystemExit('Expected an exact CLI beta version')
+          suffix = r'-beta\.\d+' if '-beta.' in package['version'] else ''
+          if not re.fullmatch(r'20\d{2}\.\d{1,2}\.\d{1,2}\.\d+' + suffix, version):
+              raise SystemExit('Expected an exact CLI version matching the npm release channel')
           if not isinstance(expected_digest,str) or not re.fullmatch(r'[a-f0-9]{64}',expected_digest):
               raise SystemExit(f'Expected the Linux amd64 archive SHA-256 alongside the CLI pin for {version}')
           base=f'https://downloads.doomer.ai/cli/releases/{version}/'

@@ -256,6 +256,7 @@ finally:
   const before = await readFile(join(credentials, 'config.json'), 'utf8');
   const policy = await readFile(join(root, '.codex', 'config.toml'), 'utf8');
   assert.match(policy, /Doomer repository review authorization/);
+  assert.match(policy, /watch add DIRECTORY --control KEY/);
   assert.match(policy, /watch hypotheses/);
   assert.match(policy, /Retain the fixture’s existing review restrictions/);
   const updated = JSON.parse((await doomer(['update'])).stdout);
@@ -296,6 +297,7 @@ test('packed npx install verifies a release archive and activates its versioned 
 }, async t => {
   const { root, archive, state, env } = await installerFixture(t);
   const version = metadata.doomer.cliVersion;
+  const beta = metadata.version.includes('-beta.');
   const folder = join(root, 'release');
   await mkdir(folder);
   await copyFile(candidate, join(folder, 'doomer'));
@@ -304,20 +306,23 @@ test('packed npx install verifies a release archive and activates its versioned 
   const artifact = join(folder, asset);
   await exec('tar', ['-czf', artifact, '-C', folder, 'doomer'], { env, cwd: root });
   const digest = createHash('sha256').update(await readFile(artifact)).digest('hex');
+  const base = `https://downloads.doomer.ai/cli/releases/${version}/`;
+  const manifestURL = beta ? base + 'release-manifest.json' : 'https://downloads.doomer.ai/cli/stable.json';
+  const manifest = beta
+    ? { schemaVersion: 1, version, artifacts: { [asset]: 'sha256:' + digest } }
+    : { schema_version: 1, version, assets: { [platform]: { url: base + asset, sha256: digest } } };
   const shim = join(root, 'fixture-download.mjs');
   await writeFile(shim, `
 import { readFile } from 'node:fs/promises';
 const fetch = globalThis.fetch;
-const base = 'https://downloads.doomer.ai/cli/releases/${version}/';
 globalThis.fetch = async (url, options) => {
-  if (String(url) === base + 'release-manifest.json') {
-    return Response.json({ schemaVersion: 1, version: ${JSON.stringify(version)}, artifacts: { ${JSON.stringify(asset)}: 'sha256:${digest}' } });
-  }
-  if (String(url) === base + ${JSON.stringify(asset)}) {
+  if (String(url) === ${JSON.stringify(manifestURL)}) return Response.json(${JSON.stringify(manifest)});
+  if (String(url) === ${JSON.stringify(base + asset)}) {
     const bytes = await readFile(${JSON.stringify(artifact)});
     if (process.env.DOOMER_FIXTURE_BAD_ARCHIVE) bytes[0] ^= 1;
     return new Response(bytes);
   }
+  if (String(url).startsWith('https://downloads.doomer.ai/cli/')) throw new Error('Unexpected CLI download');
   return fetch(url, options);
 };
 `);
@@ -337,7 +342,7 @@ globalThis.fetch = async (url, options) => {
   assert.deepEqual(receipt.agents, []);
   assert.equal(result.reviewConfigured, false);
   assert.match(result.enableAutomaticReviews.instruction, /No agent hooks were selected/);
-  assert.equal(receipt.native.source, 'package-pinned');
+  assert.equal(receipt.native.source, beta ? 'package-pinned' : 'stable');
   assert.equal(receipt.native.version, version);
   assert.equal(receipt.native.path, join(root, '.local', 'bin', `doomer-${version}`));
   assert.equal(receipt.executable, result.executable);
