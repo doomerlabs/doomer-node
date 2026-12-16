@@ -1,6 +1,6 @@
 // Exercise the published download and real skills CLI without touching user tools.
 import assert from 'node:assert/strict';
-import { mkdtemp, readFile, rm } from 'node:fs/promises';
+import { mkdtemp, readFile, realpath, rm } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { tmpdir } from 'node:os';
 import { promisify } from 'node:util';
@@ -9,12 +9,53 @@ import { pack } from './release.mjs';
 import { execFile } from 'node:child_process';
 const exec = promisify(execFile);
 const home = await mkdtemp(join(tmpdir(), 'doomer-real-install-'));
-const env = Object.fromEntries(Object.entries(process.env).filter(([name]) => !/^(DOOMER_|CODEX_|CLAUDE_|npm_)/i.test(name)));
-Object.assign(env, {
-  HOME: home, XDG_CONFIG_HOME: join(home, 'config'), XDG_DATA_HOME: join(home, 'data'), XDG_CACHE_HOME: join(home, 'cache'),
-  CODEX_HOME: join(home, '.codex'), CLAUDE_CONFIG_DIR: join(home, '.claude'),
-  DOOMER_HOME: join(home, 'manager'), DOOMER_BIN_DIR: join(home, 'bin'),
-});
+
+function installerEnv(home) {
+  const clean = Object.fromEntries(Object.entries(process.env).filter(([name]) => !/^(DOOMER_|CODEX_|CLAUDE_|npm_)/i.test(name)));
+  return {
+    ...clean,
+    HOME: home, XDG_CONFIG_HOME: join(home, 'config'), XDG_DATA_HOME: join(home, 'data'), XDG_CACHE_HOME: join(home, 'cache'),
+    CODEX_HOME: join(home, '.codex'), CLAUDE_CONFIG_DIR: join(home, '.claude'),
+    DOOMER_HOME: join(home, 'manager'), DOOMER_BIN_DIR: join(home, 'bin'),
+  };
+}
+
+async function verifyBetaUpgrade(candidate, metadata) {
+  const beta = '0.1.0-beta.36';
+  const prefix = join(home, 'beta');
+  const profile = join(home, 'upgrade');
+  const api = 'http://127.0.0.1:1/api';
+  const options = {
+    cwd: home, timeout: 180000, maxBuffer: 4 * 1024 * 1024,
+    env: installerEnv(profile),
+  };
+  await exec('npm', ['install', '--prefix', prefix, '--ignore-scripts', '--no-audit', '--no-fund', '--package-lock=false', `@doomerlabs/doomer@${beta}`], options);
+  const previous = join(prefix, 'node_modules', '@doomerlabs', 'doomer', 'bin', 'doomer.js');
+  const receipt = async () => JSON.parse(await readFile(join(profile, 'manager', 'state.json'), 'utf8'));
+  const hooks = async () => JSON.parse(await readFile(join(profile, '.codex', 'hooks.json'), 'utf8'));
+  await exec(process.execPath, [previous, 'install', '--agent', 'codex', '--api-url', api, '--approve-uploads', '--json'], options);
+  const before = await receipt();
+  const registered = await hooks();
+  assert.equal(before.cliVersion, beta);
+  assert.equal(before.native.source, 'package-pinned');
+  assert.deepEqual(before.grants.map(grant => grant.api), [api]);
+  assert.ok(registered.hooks.UserPromptSubmit.some(group => group.hooks.some(hook => hook.command.includes(before.executable))));
+
+  await exec(process.execPath, [candidate, 'update', '--json'], options);
+  const after = await receipt();
+  assert.equal(after.cliVersion, metadata.version);
+  assert.equal(after.native.source, 'stable');
+  assert.equal(after.native.version, metadata.doomer.cliVersion);
+  assert.notEqual(after.native.sha256, before.native.sha256);
+  assert.equal(after.executable, before.executable);
+  assert.equal(await realpath(after.executable), await realpath(after.native.path));
+  assert.equal((await exec(after.executable, ['--version'], options)).stdout.split(/\s+/)[1], after.native.version);
+  assert.deepEqual(after.grants, before.grants);
+  assert.deepEqual(await hooks(), registered, 'preserve the existing Codex hook commands');
+  console.log(`Verified upgrade from npm ${beta} to ${metadata.version} with the stable CLI and existing Codex hooks.`);
+}
+
+const env = installerEnv(home);
 try {
   const artifactDirectory = process.argv[2] ? resolve(process.argv[2]) : join(home, 'artifact');
   const evidence = process.argv[2]
@@ -33,6 +74,7 @@ try {
     env, timeout: 120000, maxBuffer: 4 * 1024 * 1024,
   });
   const executable = join(prefix, 'node_modules', '@doomerlabs', 'doomer', 'bin', 'doomer.js');
+  if (!metadata.version.includes('-beta.')) await verifyBetaUpgrade(executable, metadata);
   const runManager = args => exec(process.execPath, [executable, ...args], {
     cwd: process.cwd(), env, timeout: 180000, maxBuffer: 4 * 1024 * 1024,
   });

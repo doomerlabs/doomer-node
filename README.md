@@ -8,7 +8,7 @@ skill remain separate.
 
 ## Antigravity CLI
 
-Run `npx @doomerlabs/doomer@beta onboard --agent antigravity`, then open a
+Run `npx @doomerlabs/doomer onboard --agent antigravity`, then open a
 fresh `agy` session and check `/hooks`. For one Git checkout, add
 `--antigravity-project-hooks` when onboarding from that checkout.
 
@@ -19,7 +19,7 @@ Antigravity can still ask before a review command connects to the watcher
 outside its terminal sandbox. Doomer's upload approval and Antigravity's
 workspace trust are separate.
 
-Run `npx @doomerlabs/doomer@beta doctor --repo /path/to/checkout` to check the
+Run `npx @doomerlabs/doomer doctor --repo /path/to/checkout` to check the
 installation. Use `doctor --test-session` for a live hook and watcher test
 that sends no source.
 
@@ -37,7 +37,7 @@ Already running watchers retain their original endpoint; revoke that endpoint
 before switching if you want them stopped.
 
 ```sh
-npx @doomerlabs/doomer@beta install
+npx @doomerlabs/doomer install
 ```
 
 Select the agents you want to use or choose `--no-hooks` to install without automatic reviews. Setup then performs these steps.
@@ -46,7 +46,7 @@ Select the agents you want to use or choose `--no-hooks` to install without auto
 2. Replaces `~/.local/bin/doomer` with a link to the Go CLI, backing up an existing
    command. Add `~/.local/bin` to `PATH` if absent.
 3. Adds the global skill through the official skills CLI, equivalent to
-   `npx skills add 'doomerlabs/skills#018f0a4c0059859edcee4bd8e2f722dd03c80321' --skill doomer --global`. Skills.sh counts
+   `npx skills add 'doomerlabs/skills#d0a77b22994221f03f486d22b8eca54681777090' --skill doomer --global`. Skills.sh counts
    come from that CLI's telemetry; user telemetry settings are respected.
 4. Installs hooks for selected agents, preserving unrelated settings and hooks and backing
    up original configuration files.
@@ -55,8 +55,9 @@ Select the agents you want to use or choose `--no-hooks` to install without auto
 
 After setup, the summary identifies the selected agents and whether source uploads are approved. Open `/hooks` in each agent to review and trust Doomer. Start a new session if the hooks have not loaded, then give the agent a small coding task. Doomer reviews the changes automatically; a completed review verifies activation. Declining upload approval exits setup for automatic reviews.
 
-The beta npm manager downloads the exact Go CLI beta pinned by that package and
-verifies its archive checksum. It installs versioned executables beside a
+The stable installer follows the stable CLI channel by default. The beta installer
+downloads the exact Go CLI beta pinned by its package. Both verify the archive
+checksum and install versioned executables beside a
 `~/.local/bin/doomer` symlink, for
 example `doomer-2026.11.12.1`. Updates atomically switch the symlink, so running
 watches finish on the old executable while new watches use the new one.
@@ -86,9 +87,9 @@ requires existing upload approval or an explicit `--approve-uploads` flag.
 Use explicit flags to make scripted installs independent of detection:
 
 ```sh
-npx @doomerlabs/doomer@beta install --agent claude,codex --approve-uploads
-npx @doomerlabs/doomer@beta install --agent copilot --approve-uploads
-npx @doomerlabs/doomer@beta install --no-hooks
+npx @doomerlabs/doomer install --agent claude,codex --approve-uploads
+npx @doomerlabs/doomer install --agent copilot --approve-uploads
+npx @doomerlabs/doomer install --no-hooks
 ```
 
 When interactive setup needs upload approval, **Open browser** lets you sign in
@@ -118,8 +119,8 @@ node bin/doomer.js install
 ## Installed the skill directly?
 
 ```sh
-npx skills add 'doomerlabs/skills#018f0a4c0059859edcee4bd8e2f722dd03c80321' --skill doomer --global
-npx @doomerlabs/doomer@beta onboard
+npx skills add 'doomerlabs/skills#d0a77b22994221f03f486d22b8eca54681777090' --skill doomer --global
+npx @doomerlabs/doomer onboard
 ```
 
 Onboarding recognizes the existing global skill, installs the persistent CLI
@@ -142,7 +143,7 @@ Use `doomer review --help` for review options, upload permission, and result han
 
 ## Diagnose setup
 
-Run `npx @doomerlabs/doomer@beta doctor` from the affected checkout for a readable diagnosis. This includes native diagnostics when a compatible installed executable is available and still shows installer checks when the executable is missing. For a native-only install, run `doomer doctor --no-upload`. Diagnosis does not send a support report. Use `--verify-account` with the npm manager when you want remote reviewer authorization checked. `--json` includes structured `issues`, `next`, `uploadApproved` and `activation`. `ready` means installed configuration; it does not prove hook trust, upload consent or a completed review.
+Run `npx @doomerlabs/doomer doctor` from the affected checkout for a readable diagnosis. This includes native diagnostics when a compatible installed executable is available and still shows installer checks when the executable is missing. For a native-only install, run `doomer doctor --no-upload`. Diagnosis does not send a support report. Use `--verify-account` with the npm manager when you want remote reviewer authorization checked. `--json` includes structured `issues`, `next`, `uploadApproved` and `activation`. `ready` means installed configuration; it does not prove hook trust, upload consent or a completed review.
 
 Setup, upload approval, revoke, and doctor select the service the watcher would use in the current
 directory: `--api-url`, the nearest `.doomer.env`, `DOOMER_API_URL`, the saved
@@ -158,16 +159,16 @@ For an expired account login, use `doomer login --device` for the same service a
 
 ## Hooks and maintenance
 
-If an earlier untagged install gave you the old npm manager, run
-`npx @doomerlabs/doomer@beta update` first to update the manager, CLI and skill
-together. Then use the beta diagnostics and hook commands below.
+To move from the beta installer to stable, run `npx @doomerlabs/doomer@latest update`.
+The update refreshes the manager, CLI and skill together. An explicit
+`--cli-version` pin survives the update.
 
 ```sh
-npx @doomerlabs/doomer@beta doctor --json
-npx @doomerlabs/doomer@beta install-hooks --agent claude,codex
-npx @doomerlabs/doomer@beta refresh-hooks
-npx @doomerlabs/doomer@beta update
-npx @doomerlabs/doomer@beta revoke
+npx @doomerlabs/doomer doctor --json
+npx @doomerlabs/doomer install-hooks --agent claude,codex
+npx @doomerlabs/doomer refresh-hooks
+npx @doomerlabs/doomer update
+npx @doomerlabs/doomer revoke
 ```
 
 Hooks use global Claude `settings.json`, Codex `hooks.json`, and Copilot CLI's
@@ -238,7 +239,7 @@ onboard again to accept the new global permission.
 ## Uninstall
 
 ```sh
-npx @doomerlabs/doomer@beta uninstall
+npx @doomerlabs/doomer uninstall
 ```
 
 From an unpublished checkout, use `node bin/doomer.js uninstall` or package it
@@ -364,7 +365,7 @@ npx @doomerlabs/doomer@beta install
 ```
 
 The npm installer version and Go CLI version are independent. See
-`doomer.cliVersion` in `package.json` for the pinned Go release. Multi-profile
+`doomer.cliVersion` in `package.json` for the Go release tested in CI. Multi-profile
 setup and Codex Quick behavior require a matching CLI. Test the packed manager
 with the candidate binary before pinning the release. If an older CLI installs
 only some profiles, Doctor lists the missing hook paths. Explicit local
@@ -376,11 +377,16 @@ Codex setup separately proposes a reviewer policy for the verified Doomer accoun
 API, credential directory/profile, and saved repository scope. Upload approval and
 native hook trust do not authorize this settings change. `install` and `onboard`
 return `codexReviewPolicy` with the full proposal and its install/decline commands.
+The full reviewer policy includes `watch add DIRECTORY --control KEY` for
+one approved checkout during the active turn. Persistent registration stays
+outside that grant. Use **View exact changes** during an update to review
+the proposed scope before deciding.
+
 Interactive setup asks before applying it. For noninteractive setup, review that
 proposal, then rerun the following command using its exact digest:
 
 ```sh
-npx @doomerlabs/doomer@beta onboard --agent codex --reviewer-policy allow --reviewer-policy-proposal DIGEST
+npx @doomerlabs/doomer onboard --agent codex --reviewer-policy allow --reviewer-policy-proposal DIGEST
 ```
 
 A digest applies to one reviewed proposal in one Codex home. Use `decline` to
@@ -470,12 +476,12 @@ different profile from the remote agent.
   by development. Setup preserves unrelated hooks, disabled settings and
   native trust. Each profile's reviewer authorization is a separate decision.
 
-`npx @doomerlabs/doomer@beta doctor --json` reports each discovered profile.
+`npx @doomerlabs/doomer doctor --json` reports each discovered profile.
 Add `--verify-account` to inspect its current reviewer policy without applying policy decisions. Policy
 inspection may contact the configured service to verify account identity; a
 failure is reported as unknown authorization, not as a missing policy.
 
-`npx @doomerlabs/doomer@beta doctor --fix` repairs hooks for already-configured
+`npx @doomerlabs/doomer doctor --fix` repairs hooks for already-configured
 agents using the installed compatible CLI. It does not install missing software,
 accept upload or reviewer permissions, enable disabled hooks, or modify trust.
 Review changed hooks in the affected account profiles and restart those sessions;
